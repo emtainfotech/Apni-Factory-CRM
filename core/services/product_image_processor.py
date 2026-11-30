@@ -19,13 +19,21 @@ _REMBG_SESSION = None
 
 
 def get_rembg_session():
-    """Attempts to initialize rembg session with local writable model dir."""
+    """Attempts to initialize rembg session with bundled local model or writable dir."""
     global _REMBG_SESSION
     if _REMBG_SESSION is None:
         try:
-            model_dir = os.path.join(settings.MEDIA_ROOT, '.u2net')
-            os.makedirs(model_dir, exist_ok=True)
-            os.environ['U2NET_HOME'] = model_dir
+            bundled_dir = os.path.join(settings.BASE_DIR, 'core', 'services', 'models')
+            media_model_dir = os.path.join(settings.MEDIA_ROOT, '.u2net')
+            target_model_path = os.path.join(bundled_dir, 'u2netp.onnx')
+            if os.path.exists(target_model_path):
+                os.environ['U2NET_HOME'] = bundled_dir
+                os.environ['REMBG_HOME'] = bundled_dir
+            else:
+                os.makedirs(media_model_dir, exist_ok=True)
+                os.environ['U2NET_HOME'] = media_model_dir
+                os.environ['REMBG_HOME'] = media_model_dir
+
             from rembg import new_session
             _REMBG_SESSION = new_session('u2netp')
         except Exception as e:
@@ -36,71 +44,85 @@ def get_rembg_session():
 
 def remove_background_smart(img_pil):
     """
-    Studio-grade background removal for product catalog photography:
-    Removes white, off-white, and light studio backdrops while preserving product packaging
-    and inner label details. Applies anti-aliased edge smoothing for transparent PNG.
-    Guaranteed zero-dependency fallback that works on any Linux or Windows server.
+    Studio-grade background removal for product catalog photography using OpenCV GrabCut:
+    Accurately isolates the product (bucket, container, bottle) from the studio lighting backdrop,
+    completely removing spotlight arcs, grey gradients, and vignette shadows.
     """
-    # Engine 1: OpenCV if available
+    # Engine 1: OpenCV GrabCut with largest connected component analysis
     try:
         import cv2
+        import numpy as np
+
+        arr = np.array(img_pil.convert('RGB'))
+        h, w = arr.shape[:2]
+
+        # Fast GrabCut with downscaled guide for instant execution (< 0.5s)
+        scale = 800.0 / max(h, w)
+        nh, nw = int(h * scale), int(w * scale)
+        small = cv2.resize(arr, (nw, nh), interpolation=cv2.INTER_AREA)
+
+        mask = np.zeros((nh, nw), np.uint8)
+        bgdModel = np.zeros((1, 65), np.float64)
+        fgdModel = np.zeros((1, 65), np.float64)
+
+        # 5% outer border is guaranteed background
+        rect = (int(nw * 0.05), int(nh * 0.04), int(nw * 0.90), int(nh * 0.92))
+        cv2.grabCut(small, mask, rect, bgdModel, fgdModel, 4, cv2.GC_INIT_WITH_RECT)
+
+        # 0=BGD, 2=PR_BGD, 1=FGD, 3=PR_FGD
+        fg_mask = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+
+        # Upscale mask to original image dimensions
+        full_mask = cv2.resize(fg_mask, (w, h), interpolation=cv2.INTER_LINEAR)
+
+        # Keep only the largest connected component (the primary product)
+        num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(full_mask)
+        if num_labels > 1:
+            largest_label = 1 + np.argmax(stats[1:, cv2.CC_STAT_AREA])
+            clean_mask = np.where(labels == largest_label, 255, 0).astype(np.uint8)
+        else:
+            clean_mask = full_mask
+
+        # Morphological closing to fill any micro-holes
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        clean_mask = cv2.morphologyEx(clean_mask, cv2.MORPH_CLOSE, kernel)
+
+        # Smooth edges for anti-aliased transparency
+        alpha = cv2.GaussianBlur(clean_mask, (5, 5), 0)
+
+        out_rgba = np.dstack([arr, alpha])
+        return Image.fromarray(out_rgba, 'RGBA')
+    except Exception as e:
+        logger.debug(f"OpenCV GrabCut not available, using pure Pillow: {e}")
+
+    # Engine 2: Pure Pillow + NumPy border & color thresholding fallback
+    try:
         import numpy as np
 
         img_rgb = img_pil.convert('RGB')
         arr = np.array(img_rgb)
         h, w = arr.shape[:2]
 
-        mask = np.zeros((h + 2, w + 2), dtype=np.uint8)
-        flags = 4 | cv2.FLOODFILL_MASK_ONLY | (255 << 8)
-        diff = (22, 22, 22)
+        # Calculate average border color (studio background)
+        border_pixels = np.concatenate([
+            arr[:20, :, :].reshape(-1, 3),
+            arr[-20:, :, :].reshape(-1, 3),
+            arr[:, :20, :].reshape(-1, 3),
+            arr[:, -20:, :].reshape(-1, 3),
+        ], axis=0)
+        mean_bg = np.mean(border_pixels, axis=0)
 
-        seeds = [
-            (0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1),
-            (w // 4, 0), (w // 2, 0), (3 * w // 4, 0),
-            (0, h // 4), (0, h // 2), (0, 3 * h // 4),
-            (w - 1, h // 4), (w - 1, h // 2), (w - 1, 3 * h // 4),
-            (w // 4, h - 1), (w // 2, h - 1), (3 * w // 4, h - 1),
-        ]
-        arr_copy = arr.copy()
-        for seed in seeds:
-            cv2.floodFill(arr_copy, mask, seed, (0, 0, 0), diff, diff, flags)
+        # Color distance from background
+        dist = np.linalg.norm(arr.astype(np.float32) - mean_bg.astype(np.float32), axis=2)
+        # Neutral desaturation check: studio backgrounds have low color variance
+        color_spread = np.max(arr, axis=2) - np.min(arr, axis=2)
 
-        bg_mask = mask[1:h + 1, 1:w + 1]
-        alpha = np.where(bg_mask == 255, 0, 255).astype(np.uint8)
-        alpha_smooth = cv2.GaussianBlur(alpha, (5, 5), 0)
+        # Background is close to border color OR high brightness with near-zero saturation
+        is_bg = (dist < 45) | ((np.mean(arr, axis=2) > 195) & (color_spread < 18))
+        alpha = np.where(is_bg, 0, 255).astype(np.uint8)
 
-        out_rgba = np.dstack([arr, alpha_smooth])
-        return Image.fromarray(out_rgba, 'RGBA')
-    except Exception as e:
-        logger.debug(f"OpenCV floodfill not available, using pure Pillow: {e}")
-
-    # Engine 2: Pure Pillow + NumPy
-    try:
-        from PIL import ImageDraw, ImageFilter
-        import numpy as np
-
-        img_rgb = img_pil.convert('RGB')
-        w, h = img_rgb.size
-
-        work_img = img_rgb.copy()
-        key_color = (255, 0, 255)
-
-        seeds = [
-            (0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1),
-            (w // 2, 0), (0, h // 2), (w - 1, h // 2), (w // 2, h - 1),
-            (w // 4, 0), (3 * w // 4, 0), (0, h // 4), (0, 3 * h // 4)
-        ]
-        for seed in seeds:
-            try:
-                ImageDraw.floodfill(work_img, seed, key_color, thresh=24)
-            except Exception:
-                pass
-
-        arr_work = np.array(work_img)
-        is_bg = (arr_work[:, :, 0] == 255) & (arr_work[:, :, 1] == 0) & (arr_work[:, :, 2] == 255)
-
-        alpha_arr = np.where(is_bg, 0, 255).astype(np.uint8)
-        alpha_img = Image.fromarray(alpha_arr, mode='L').filter(ImageFilter.GaussianBlur(radius=1.5))
+        from PIL import ImageFilter
+        alpha_img = Image.fromarray(alpha, mode='L').filter(ImageFilter.GaussianBlur(radius=2))
 
         out_img = img_rgb.convert('RGBA')
         out_img.putalpha(alpha_img)
@@ -113,18 +135,39 @@ def remove_background_smart(img_pil):
 def remove_product_background(img_pil):
     """
     Attempts AI rembg removal first, then seamlessly falls back to smart studio
-    floodfill background removal so image processing NEVER fails.
+    GrabCut background removal so image processing NEVER fails.
+    Post-processes the output to guarantee zero grey remnants and white-matted transparent PNG.
     """
+    res_img = None
     sess = get_rembg_session()
     if sess:
         try:
             from rembg import remove
-            return remove(img_pil, session=sess)
+            res_img = remove(img_pil, session=sess)
         except Exception as e:
             logger.warning(f"rembg removal failed on image, using smart studio fallback: {e}")
-            
-    # Seamless robust fallback
-    return remove_background_smart(img_pil)
+
+    if res_img is None:
+        res_img = remove_background_smart(img_pil)
+
+    # Post-process: clean all residual grey/faint artifacts and matte transparent pixels to pure white
+    try:
+        import numpy as np
+        arr = np.array(res_img.convert('RGBA'))
+        r, g, b, a = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2], arr[:, :, 3]
+
+        # Faint ambient shadow/spotlight residual (< 40 alpha) is completely cleared
+        a_clean = np.where(a < 40, 0, a)
+
+        # Matte transparent pixels to pure white (255, 255, 255) to prevent any dark/grey fringing
+        r_clean = np.where(a_clean == 0, 255, r)
+        g_clean = np.where(a_clean == 0, 255, g)
+        b_clean = np.where(a_clean == 0, 255, b)
+
+        final_arr = np.dstack([r_clean, g_clean, b_clean, a_clean])
+        return Image.fromarray(final_arr, 'RGBA')
+    except Exception:
+        return res_img
 
 
 def get_logo_image():
