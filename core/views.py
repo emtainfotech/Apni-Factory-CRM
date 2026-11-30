@@ -7626,16 +7626,20 @@ def followup_calendar_view(request):
 @login_required
 def followup_calendar_events_api(request):
     """
-    Returns JSON events for FullCalendar.
+    Returns JSON events for FullCalendar or overdue list.
     Admins/managers can see all follow-ups (or filter by employee).
     Employees see only their own assigned follow-ups.
     """
+    from datetime import timedelta
     from .models import CallLog, User
     from .calendar_helpers import get_followup_google_calendar_url
     
     is_admin_or_mgr = request.user.role in ['admin', 'manager'] or request.user.is_superuser
     employee_id = request.GET.get('employee_id')
     party_type = request.GET.get('party_type')  # buyer / seller
+    status_filter = request.GET.get('status_filter')  # overdue / today / upcoming / all
+    pin_overdue = request.GET.get('pin_overdue') == '1'
+    mode = request.GET.get('mode')  # 'overdue_list' or 'events'
     
     qs = CallLog.objects.filter(follow_up_date__isnull=False).select_related('customer', 'employee')
     
@@ -7649,43 +7653,122 @@ def followup_calendar_events_api(request):
     if party_type in ['buyer', 'seller']:
         qs = qs.filter(customer__customer_type=party_type)
         
-    # Date range filter from FullCalendar
-    start_str = request.GET.get('start')
-    end_str = request.GET.get('end')
-    if start_str and end_str:
-        try:
-            qs = qs.filter(follow_up_date__date__gte=start_str[:10], follow_up_date__date__lte=end_str[:10])
-        except Exception:
-            pass
-            
     today = timezone.localdate()
+    
+    # If mode is overdue_list: return structured list of all overdue follow-ups
+    if mode == 'overdue_list' or status_filter == 'overdue':
+        overdue_qs = qs.filter(follow_up_date__date__lt=today).order_by('-follow_up_date')
+        if mode == 'overdue_list':
+            overdue_items = []
+            for f in overdue_qs[:100]:
+                c = f.customer
+                if not c:
+                    continue
+                c_title = getattr(c, 'display_title', '') or getattr(c, 'name', '') or getattr(c, 'phone', 'Client')
+                f_date = f.follow_up_date
+                f_date_local = timezone.localtime(f_date) if timezone.is_aware(f_date) else timezone.localtime(timezone.make_aware(f_date))
+                days_overdue = (today - f_date_local.date()).days
+                rep_name = f.employee.get_full_name() or f.employee.username if f.employee else "Unassigned"
+                party_label = "Seller" if getattr(c, 'customer_type', '') == 'seller' else "Buyer"
+                
+                overdue_items.append({
+                    'id': f.id,
+                    'customer_id': c.id,
+                    'customer_name': c_title,
+                    'party_type': party_label,
+                    'phone': getattr(c, 'phone', ''),
+                    'employee_name': rep_name,
+                    'scheduled_date': f_date_local.strftime('%d %b %Y'),
+                    'scheduled_time': f_date_local.strftime('%I:%M %p'),
+                    'days_overdue': days_overdue,
+                    'remark': f.remark or 'Scheduled Follow-up Callback',
+                    'google_calendar_url': get_followup_google_calendar_url(f),
+                    'detail_url': reverse('customer_detail', kwargs={'customer_id': c.id}) if is_admin_or_mgr else reverse('employee_portal:customer_detail', kwargs={'customer_id': c.id}),
+                    'call_url': f"tel:{c.phone}" if getattr(c, 'phone', '') else "#",
+                    'whatsapp_url': f"{reverse('whatsapp_inbox')}?customer_id={c.id}" if is_admin_or_mgr else f"{reverse('employee_portal:whatsapp_inbox')}?customer_id={c.id}",
+                    'ics_url': reverse('download_followup_ics', kwargs={'call_log_id': f.id}) if is_admin_or_mgr else reverse('employee_portal:download_followup_ics', kwargs={'call_log_id': f.id}),
+                })
+            return JsonResponse({'total': overdue_qs.count(), 'items': overdue_items})
+        else:
+            qs = overdue_qs
+    elif status_filter == 'today':
+        qs = qs.filter(follow_up_date__date=today)
+    elif status_filter == 'upcoming':
+        qs = qs.filter(follow_up_date__date__gt=today)
+    else:
+        # Standard calendar view: Date range filter from FullCalendar
+        start_str = request.GET.get('start')
+        end_str = request.GET.get('end')
+        if start_str and end_str:
+            try:
+                start_date = start_str[:10]
+                end_date = end_str[:10]
+                if pin_overdue:
+                    # Include events in range OR overdue events so they can be pinned
+                    qs = qs.filter(Q(follow_up_date__date__gte=start_date, follow_up_date__date__lte=end_date) | Q(follow_up_date__date__lt=today))
+                else:
+                    qs = qs.filter(follow_up_date__date__gte=start_date, follow_up_date__date__lte=end_date)
+            except Exception:
+                pass
+            
     events = []
     
     for f in qs[:500]:
         c = f.customer
+        if not c:
+            continue
         c_title = getattr(c, 'display_title', '') or getattr(c, 'name', '') or getattr(c, 'phone', 'Client')
         f_date = f.follow_up_date
-        f_date_local = timezone.localtime(f_date)
+        f_date_local = timezone.localtime(f_date) if timezone.is_aware(f_date) else timezone.localtime(timezone.make_aware(f_date))
+        is_overdue = f_date_local.date() < today
+        is_today = f_date_local.date() == today
         
         # Color coding: Red for overdue, warning for today, success/info for upcoming
-        if f_date.date() < today:
-            class_name = "text-danger border-start border-3 border-danger"
+        if is_overdue:
             status_label = "Overdue"
-        elif f_date.date() == today:
-            class_name = "text-warning border-start border-3 border-warning"
+            bg_color = "#fee2e2"
+            border_color = "#dc2626"
+            text_color = "#991b1b"
+            class_name = "fc-event-overdue"
+        elif is_today:
             status_label = "Today"
+            bg_color = "#fef3c7"
+            border_color = "#d97706"
+            text_color = "#92400e"
+            class_name = "fc-event-today"
         else:
-            class_name = "text-info border-start border-3 border-info"
             status_label = "Upcoming"
+            bg_color = "#e0f2fe"
+            border_color = "#0284c7"
+            text_color = "#0369a1"
+            class_name = "fc-event-upcoming"
             
         rep_name = f.employee.get_full_name() or f.employee.username if f.employee else "Unassigned"
         party_label = "Seller" if getattr(c, 'customer_type', '') == 'seller' else "Buyer"
         
+        detail_url = reverse('customer_detail', kwargs={'customer_id': c.id}) if is_admin_or_mgr else reverse('employee_portal:customer_detail', kwargs={'customer_id': c.id})
+        wa_url = f"{reverse('whatsapp_inbox')}?customer_id={c.id}" if is_admin_or_mgr else f"{reverse('employee_portal:whatsapp_inbox')}?customer_id={c.id}"
+        ics_url = reverse('download_followup_ics', kwargs={'call_log_id': f.id}) if is_admin_or_mgr else reverse('employee_portal:download_followup_ics', kwargs={'call_log_id': f.id})
+        
+        # If pin_overdue is active and this event is overdue from a previous day:
+        # We can display it on today's date with [OVERDUE] prefix
+        if pin_overdue and is_overdue:
+            event_start = today.strftime('%Y-%m-%d') + 'T' + f_date_local.strftime('%H:%M:%S')
+            event_end = today.strftime('%Y-%m-%d') + 'T' + (f_date_local + timedelta(minutes=30)).strftime('%H:%M:%S')
+            event_title = f"⚠️ [OVERDUE] {c_title} ({party_label})"
+        else:
+            event_start = f_date_local.strftime('%Y-%m-%dT%H:%M:%S')
+            event_end = (f_date_local + timedelta(minutes=30)).strftime('%Y-%m-%dT%H:%M:%S')
+            event_title = f"{c_title} ({party_label})"
+            
         events.append({
             'id': f.id,
-            'title': f"{c_title} ({party_label})",
-            'start': f_date_local.strftime('%Y-%m-%dT%H:%M:%S'),
-            'end': (f_date_local + datetime.timedelta(minutes=30)).strftime('%Y-%m-%dT%H:%M:%S'),
+            'title': event_title,
+            'start': event_start,
+            'end': event_end,
+            'backgroundColor': bg_color,
+            'borderColor': border_color,
+            'textColor': text_color,
             'className': class_name,
             'extendedProps': {
                 'call_log_id': f.id,
@@ -7699,10 +7782,10 @@ def followup_calendar_events_api(request):
                 'time_formatted': f_date_local.strftime('%I:%M %p'),
                 'date_formatted': f_date_local.strftime('%d %b %Y'),
                 'google_calendar_url': get_followup_google_calendar_url(f),
-                'detail_url': reverse('customer_profile', kwargs={'customer_id': c.id}) if is_admin_or_mgr else reverse('employee_portal:customer_detail', kwargs={'customer_id': c.id}),
+                'detail_url': detail_url,
                 'call_url': f"tel:{c.phone}" if getattr(c, 'phone', '') else "#",
-                'whatsapp_url': f"{reverse('whatsapp_inbox')}?customer_id={c.id}" if is_admin_or_mgr else f"{reverse('employee_portal:whatsapp_inbox')}?customer_id={c.id}",
-                'ics_url': reverse('download_followup_ics', kwargs={'call_log_id': f.id}),
+                'whatsapp_url': wa_url,
+                'ics_url': ics_url,
             }
         })
         

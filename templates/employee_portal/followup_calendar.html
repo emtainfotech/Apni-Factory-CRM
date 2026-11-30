@@ -16,9 +16,9 @@
                 <i class="fas fa-clock me-1"></i><strong>{{ today_followups_count }}</strong> Today
             </span>
             {% if overdue_count > 0 %}
-            <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-3 py-2 fs-9">
-                <i class="fas fa-exclamation-triangle me-1"></i><strong>{{ overdue_count }}</strong> Overdue
-            </span>
+            <button type="button" class="btn btn-phoenix-danger btn-sm rounded-pill px-3 py-1 fs-9 d-flex align-items-center" id="btnOpenOverdueModal" title="Click to view all overdue follow-ups">
+                <i class="fas fa-exclamation-triangle me-1"></i><strong>{{ overdue_count }}</strong> Overdue &nbsp;<span class="badge bg-danger text-white rounded-pill ms-1 fs-11">View List</span>
+            </button>
             {% endif %}
             <span class="badge bg-info-subtle text-info border border-info-subtle px-3 py-2 fs-9">
                 <i class="fas fa-calendar-plus me-1"></i><strong>{{ upcoming_count }}</strong> Upcoming
@@ -40,7 +40,15 @@
                         </select>
                     </div>
 
-                    <button type="button" class="btn btn-phoenix-primary btn-sm rounded-pill" id="btnFilterCalendar">
+                    <!-- Pin Overdue to Today toggle -->
+                    <div class="form-check form-switch mb-0 d-flex align-items-center gap-1 ps-4" title="Show past overdue callbacks on Today's calendar square">
+                        <input class="form-check-input mt-0" type="checkbox" id="checkPinOverdue" checked>
+                        <label class="form-check-label fs-9 fw-semibold text-danger mb-0" for="checkPinOverdue">
+                            Pin Overdue to Today
+                        </label>
+                    </div>
+
+                    <button type="button" class="btn btn-phoenix-primary btn-sm rounded-pill ms-1" id="btnFilterCalendar">
                         <i class="fas fa-filter me-1"></i>Apply Filter
                     </button>
                     <button type="button" class="btn btn-phoenix-secondary btn-sm rounded-pill" id="btnResetCalendar">
@@ -154,6 +162,39 @@
     </div>
 </div>
 
+<!-- ========================================================================= -->
+<!-- OVERDUE FOLLOW-UPS OFFCANVAS DRAWER                                      -->
+<!-- ========================================================================= -->
+<div class="offcanvas offcanvas-end" tabindex="-1" id="overdueOffcanvas" aria-labelledby="overdueOffcanvasLabel" style="width: 500px; max-width: 95vw;">
+    <div class="offcanvas-header bg-danger-subtle border-bottom border-danger-subtle py-3">
+        <div>
+            <h5 class="offcanvas-title text-danger fw-bold d-flex align-items-center mb-0" id="overdueOffcanvasLabel">
+                <i class="fas fa-exclamation-triangle me-2"></i>My Overdue Follow-ups (<span id="overdueOffcanvasCount">0</span>)
+            </h5>
+            <small class="text-danger-emphasis">Scheduled client callbacks that require immediate outreach</small>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+    </div>
+    <div class="offcanvas-body p-3">
+        <div class="mb-3">
+            <div class="input-group input-group-sm">
+                <span class="input-group-text bg-body border-end-0"><i class="fas fa-search text-body-tertiary"></i></span>
+                <input type="text" class="form-control border-start-0" id="searchOverdueInput" placeholder="Filter by customer, phone, or remark...">
+            </div>
+        </div>
+        <div id="overdueListLoading" class="text-center py-5 d-none">
+            <div class="spinner-border spinner-border-sm text-danger" role="status"></div>
+            <p class="text-body-tertiary fs-9 mt-2 mb-0">Loading overdue follow-ups...</p>
+        </div>
+        <div id="overdueListContainer" class="d-flex flex-column gap-2"></div>
+        <div id="overdueListEmpty" class="text-center py-5 d-none">
+            <i class="fas fa-check-circle text-success fs-1 mb-2"></i>
+            <h6 class="text-body-highlight">No Overdue Follow-ups!</h6>
+            <p class="text-body-tertiary fs-9 mb-0">All scheduled callbacks are completed or up to date.</p>
+        </div>
+    </div>
+</div>
+
 <!-- FullCalendar Library & Initialization Script -->
 <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/index.global.min.js"></script>
 
@@ -161,20 +202,24 @@
     document.addEventListener('DOMContentLoaded', function() {
         const calendarEl = document.getElementById('followupCalendarEl');
         const detailModal = new bootstrap.Modal(document.getElementById('followupDetailModal'));
+        const overdueOffcanvasEl = document.getElementById('overdueOffcanvas');
+        const overdueOffcanvas = overdueOffcanvasEl ? new bootstrap.Offcanvas(overdueOffcanvasEl) : null;
 
         function getEventsUrl() {
             const party = document.getElementById('calendarPartyFilter').value;
+            const pinOverdue = document.getElementById('checkPinOverdue')?.checked ? '1' : '0';
             let url = '{% url "followup_calendar_events_api" %}?';
             if (party) url += 'party_type=' + encodeURIComponent(party) + '&';
+            if (pinOverdue === '1') url += 'pin_overdue=1&';
             return url;
         }
 
         const calendar = new FullCalendar.Calendar(calendarEl, {
             initialView: 'dayGridMonth',
-            headerToolbar: false,
+            headerToolbar: false, // Custom toolbar controlled via top buttons
             editable: false,
             selectable: true,
-            dayMaxEvents: 4,
+            dayMaxEvents: 5,
             eventTimeFormat: {
                 hour: 'numeric',
                 minute: '2-digit',
@@ -183,45 +228,22 @@
             events: function(info, successCallback, failureCallback) {
                 const url = getEventsUrl() + 'start=' + encodeURIComponent(info.startStr) + '&end=' + encodeURIComponent(info.endStr);
                 fetch(url)
-                    .then(r => r.json())
-                    .then(data => successCallback(data))
-                    .catch(err => failureCallback(err));
+                    .then(r => {
+                        if (!r.ok) {
+                            throw new Error('HTTP error ' + r.status);
+                        }
+                        return r.json();
+                    })
+                    .then(data => {
+                        successCallback(Array.isArray(data) ? data : []);
+                    })
+                    .catch(err => {
+                        console.error('Failed to load employee followup calendar events:', err);
+                        failureCallback(err);
+                    });
             },
             eventClick: function(info) {
-                const e = info.event;
-                const p = e.extendedProps || {};
-
-                document.getElementById('modalCustomerName').innerText = p.customer_name || e.title;
-                document.getElementById('modalDate').innerText = p.date_formatted || '-';
-                document.getElementById('modalTime').innerText = p.time_formatted || '-';
-
-                const phoneLink = document.getElementById('modalPhone');
-                phoneLink.href = p.call_url || '#';
-                phoneLink.querySelector('span').innerText = p.phone || 'No Phone';
-
-                document.getElementById('modalRemark').innerText = p.remark || 'No remark recorded.';
-
-                const partyBadge = document.getElementById('modalPartyBadge');
-                partyBadge.innerText = p.party_type || 'Customer';
-                partyBadge.className = 'badge badge-phoenix ' + (p.party_type === 'Seller' ? 'badge-phoenix-success' : 'badge-phoenix-info') + ' fs-11';
-
-                const statusBadge = document.getElementById('modalStatusBadge');
-                statusBadge.innerText = p.status_label || 'Scheduled';
-                if (p.status_label === 'Overdue') {
-                    statusBadge.className = 'badge badge-phoenix badge-phoenix-danger fs-11';
-                } else if (p.status_label === 'Today') {
-                    statusBadge.className = 'badge badge-phoenix badge-phoenix-warning fs-11';
-                } else {
-                    statusBadge.className = 'badge badge-phoenix badge-phoenix-info fs-11';
-                }
-
-                document.getElementById('modalGoogleCalendarBtn').href = p.google_calendar_url || '#';
-                document.getElementById('modalIcsBtn').href = p.ics_url || '#';
-                document.getElementById('modalCallBtn').href = p.call_url || '#';
-                document.getElementById('modalWaBtn').href = p.whatsapp_url || '#';
-                document.getElementById('modalProfileBtn').href = p.detail_url || '#';
-
-                detailModal.show();
+                openEventModal(info.event);
             },
             datesSet: function(info) {
                 document.getElementById('calTitle').innerText = info.view.title;
@@ -229,6 +251,43 @@
         });
 
         calendar.render();
+
+        function openEventModal(eventObj) {
+            const e = eventObj;
+            const p = e.extendedProps || {};
+
+            document.getElementById('modalCustomerName').innerText = p.customer_name || e.title;
+            document.getElementById('modalDate').innerText = p.date_formatted || '-';
+            document.getElementById('modalTime').innerText = p.time_formatted || '-';
+
+            const phoneLink = document.getElementById('modalPhone');
+            phoneLink.href = p.call_url || '#';
+            phoneLink.querySelector('span').innerText = p.phone || 'No Phone';
+
+            document.getElementById('modalRemark').innerText = p.remark || 'No remark recorded.';
+
+            const partyBadge = document.getElementById('modalPartyBadge');
+            partyBadge.innerText = p.party_type || 'Customer';
+            partyBadge.className = 'badge badge-phoenix ' + (p.party_type === 'Seller' ? 'badge-phoenix-success' : 'badge-phoenix-info') + ' fs-11';
+
+            const statusBadge = document.getElementById('modalStatusBadge');
+            statusBadge.innerText = p.status_label || 'Scheduled';
+            if (p.status_label === 'Overdue') {
+                statusBadge.className = 'badge badge-phoenix badge-phoenix-danger fs-11';
+            } else if (p.status_label === 'Today') {
+                statusBadge.className = 'badge badge-phoenix badge-phoenix-warning fs-11';
+            } else {
+                statusBadge.className = 'badge badge-phoenix badge-phoenix-info fs-11';
+            }
+
+            document.getElementById('modalGoogleCalendarBtn').href = p.google_calendar_url || '#';
+            document.getElementById('modalIcsBtn').href = p.ics_url || '#';
+            document.getElementById('modalCallBtn').href = p.call_url || '#';
+            document.getElementById('modalWaBtn').href = p.whatsapp_url || '#';
+            document.getElementById('modalProfileBtn').href = p.detail_url || '#';
+
+            detailModal.show();
+        }
 
         // Custom Toolbar controls
         document.getElementById('calPrev').addEventListener('click', () => calendar.prev());
@@ -255,13 +314,125 @@
             btn.classList.add('active');
         }
 
-        document.getElementById('btnFilterCalendar').addEventListener('click', () => calendar.refetchEvents());
+        // Filter button actions
+        document.getElementById('btnFilterCalendar').addEventListener('click', function() {
+            calendar.refetchEvents();
+        });
+
         document.getElementById('btnResetCalendar').addEventListener('click', function() {
             document.getElementById('calendarPartyFilter').value = '';
+            document.getElementById('checkPinOverdue').checked = true;
             calendar.refetchEvents();
         });
 
         document.getElementById('calendarPartyFilter').addEventListener('change', () => calendar.refetchEvents());
+        document.getElementById('checkPinOverdue').addEventListener('change', () => calendar.refetchEvents());
+
+        // =========================================================================
+        // OVERDUE DRAWER LOGIC
+        // =========================================================================
+        let overdueItemsData = [];
+
+        function loadOverdueItems() {
+            const container = document.getElementById('overdueListContainer');
+            const loading = document.getElementById('overdueListLoading');
+            const empty = document.getElementById('overdueListEmpty');
+            const countEl = document.getElementById('overdueOffcanvasCount');
+
+            loading.classList.remove('d-none');
+            empty.classList.add('d-none');
+            container.innerHTML = '';
+
+            const party = document.getElementById('calendarPartyFilter').value;
+            let url = '{% url "followup_calendar_events_api" %}?mode=overdue_list&';
+            if (party) url += 'party_type=' + encodeURIComponent(party) + '&';
+
+            fetch(url)
+                .then(r => r.json())
+                .then(res => {
+                    loading.classList.add('d-none');
+                    overdueItemsData = res.items || [];
+                    countEl.innerText = res.total || 0;
+                    renderOverdueList(overdueItemsData);
+                })
+                .catch(err => {
+                    loading.classList.add('d-none');
+                    console.error('Failed to load overdue followups:', err);
+                });
+        }
+
+        function renderOverdueList(items) {
+            const container = document.getElementById('overdueListContainer');
+            const empty = document.getElementById('overdueListEmpty');
+            container.innerHTML = '';
+
+            if (!items || items.length === 0) {
+                empty.classList.remove('d-none');
+                return;
+            }
+            empty.classList.add('d-none');
+
+            items.forEach(item => {
+                const card = document.createElement('div');
+                card.className = 'card border border-danger-subtle shadow-sm p-3 position-relative';
+                card.innerHTML = `
+                    <div class="d-flex justify-content-between align-items-start mb-2">
+                        <div>
+                            <span class="badge badge-phoenix ${item.party_type === 'Seller' ? 'badge-phoenix-success' : 'badge-phoenix-info'} fs-11 me-1">${item.party_type}</span>
+                            <span class="badge bg-danger-subtle text-danger border border-danger-subtle fs-11">${item.days_overdue} days overdue</span>
+                        </div>
+                        <small class="text-body-tertiary fs-10"><i class="far fa-calendar-alt me-1"></i>${item.scheduled_date} ${item.scheduled_time}</small>
+                    </div>
+                    <h6 class="fw-bold text-body-highlight mb-1">${escapeHtml(item.customer_name)}</h6>
+                    <p class="text-body-secondary fs-9 mb-3 bg-body-tertiary p-2 rounded border border-translucent">
+                        ${escapeHtml(item.remark)}
+                    </p>
+                    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center pt-2 border-top border-translucent">
+                        <div class="d-flex gap-2">
+                            ${item.phone ? `<a href="${item.call_url}" class="btn btn-primary btn-sm px-2 py-1 fs-10"><i class="fas fa-phone-alt me-1"></i>Call</a>` : ''}
+                            <a href="${item.whatsapp_url}" target="_blank" class="btn btn-phoenix-success btn-sm px-2 py-1 fs-10"><i class="fab fa-whatsapp me-1"></i>WhatsApp</a>
+                        </div>
+                        <div class="d-flex gap-1">
+                            <a href="${item.google_calendar_url}" target="_blank" class="btn btn-outline-danger btn-sm px-2 py-1 fs-10" title="Sync with Google Calendar"><i class="fab fa-google"></i></a>
+                            <a href="${item.detail_url}" class="btn btn-phoenix-primary btn-sm px-2 py-1 fs-10">Profile</a>
+                        </div>
+                    </div>
+                `;
+                container.appendChild(card);
+            });
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+        }
+
+        const btnOpenOverdue = document.getElementById('btnOpenOverdueModal');
+        if (btnOpenOverdue) {
+            btnOpenOverdue.addEventListener('click', function() {
+                if (overdueOffcanvas) {
+                    overdueOffcanvas.show();
+                    loadOverdueItems();
+                }
+            });
+        }
+
+        const searchOverdueInput = document.getElementById('searchOverdueInput');
+        if (searchOverdueInput) {
+            searchOverdueInput.addEventListener('input', function() {
+                const q = this.value.toLowerCase().trim();
+                if (!q) {
+                    renderOverdueList(overdueItemsData);
+                    return;
+                }
+                const filtered = overdueItemsData.filter(i => 
+                    (i.customer_name && i.customer_name.toLowerCase().includes(q)) ||
+                    (i.phone && i.phone.includes(q)) ||
+                    (i.remark && i.remark.toLowerCase().includes(q))
+                );
+                renderOverdueList(filtered);
+            });
+        }
     });
 </script>
 
@@ -269,7 +440,10 @@
     .fc .fc-toolbar { margin-bottom: 0 !important; }
     .fc .fc-col-header-cell { background-color: var(--phoenix-body-bg); padding: 8px 0; font-weight: 700; text-transform: uppercase; font-size: 0.75rem; }
     .fc .fc-daygrid-day-number { font-weight: 700; font-size: 0.85rem; padding: 6px; }
-    .fc .fc-event { border-radius: 6px; padding: 2px 5px; font-weight: 600; font-size: 0.75rem; cursor: pointer; transition: transform 0.15s ease; }
-    .fc .fc-event:hover { transform: scale(1.02); }
+    .fc .fc-event { border-radius: 6px; padding: 2px 6px; font-weight: 600; font-size: 0.75rem; cursor: pointer; transition: transform 0.15s ease, box-shadow 0.15s ease; margin-bottom: 2px; }
+    .fc .fc-event:hover { transform: scale(1.02); box-shadow: 0 2px 5px rgba(0,0,0,0.15); }
+    .fc-event-overdue { border-left-width: 4px !important; }
+    .fc-event-today { border-left-width: 4px !important; }
+    .fc-event-upcoming { border-left-width: 4px !important; }
 </style>
 {% endblock %}
