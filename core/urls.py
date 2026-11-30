@@ -52,6 +52,9 @@ urlpatterns = [
     
     # --- Holiday Calendar ---
     path('holidays/', views.holiday_calendar, name='holiday_calendar'),
+    path('followup-calendar/', views.followup_calendar_view, name='followup_calendar'),
+    path('api/followup-events/', views.followup_calendar_events_api, name='followup_calendar_events_api'),
+    path('followup-ics/<int:call_log_id>/', views.download_followup_ics, name='download_followup_ics'),
     path('holidays/add/', views.add_holiday, name='add_holiday'),
     path('holidays/delete/<int:pk>/', views.delete_holiday, name='delete_holiday'),
     path('holidays/seed-defaults/', views.seed_default_holidays, name='seed_default_holidays'),
@@ -60,6 +63,9 @@ urlpatterns = [
     path('orders/', views.order_list, name='order_list'),
     path('orders/<int:order_id>/', views.order_detail, name='order_detail'),
     path('products/', views.product_list, name='product_list'),
+    path('products/process-images-start/', views.trigger_product_images_sync, name='trigger_product_images_sync'),
+    path('products/process-images-status/', views.product_images_sync_status, name='product_images_sync_status'),
+    path('products/process-single-image/<int:product_id>/', views.process_single_product_image, name='process_single_product_image'),
 
     # App Database Routes
     path('app-db/sellers/', views.app_user_list, name='app_user_list'),

@@ -2,15 +2,18 @@
 <tr class="align-middle">
     <td class="ps-4 py-3">
         <div class="d-flex align-items-center">
-            {% if product.image_url %}
-            <div class="avatar avatar-xl me-3" style="width: 45px; height: 45px;">
+            <div class="avatar avatar-xl me-3 position-relative" style="width: 45px; height: 45px;">
+                {% if product.has_processed_image %}
+                <img class="rounded shadow-sm border border-success" src="{{ product.processed_image_url }}" alt="{{ product.name }}" style="object-fit: contain; width: 45px; height: 45px; background: #f8fafc;" onerror="this.src='{{ product.image_url|default:'https://placehold.co/100x100?text=No+Image' }}'"/>
+                <span class="position-absolute bottom-0 end-0 badge rounded-pill bg-success p-1" style="transform: translate(25%, 25%);" title="AI Background Removed & Watermarked"><i class="fas fa-check" style="font-size: 8px;"></i></span>
+                {% elif product.image_url %}
                 <img class="rounded shadow-sm border border-light" src="{{ product.image_url }}" alt="{{ product.name }}" style="object-fit: cover; width: 45px; height: 45px;" onerror="this.src='https://placehold.co/100x100?text=No+Image'"/>
+                {% else %}
+                <div class="avatar avatar-xl d-flex align-items-center justify-content-center bg-primary-subtle text-primary fw-bold rounded shadow-sm border" style="width: 45px; height: 45px;">
+                    <span>{{ product.name|slice:":1"|upper }}</span>
+                </div>
+                {% endif %}
             </div>
-            {% else %}
-            <div class="avatar avatar-xl me-3 d-flex align-items-center justify-content-center bg-primary-subtle text-primary fw-bold rounded shadow-sm border" style="width: 45px; height: 45px;">
-                <span>{{ product.name|slice:":1"|upper }}</span>
-            </div>
-            {% endif %}
             <div>
                 <div class="fw-bold text-primary mb-1 fs-9">{{ product.name }}</div>
                 <small class="text-body-tertiary d-block fs-10">{{ product.title|truncatechars:45 }}</small>
@@ -36,19 +39,43 @@
     </td>
     <td class="text-center fw-bold text-body-highlight fs-9">{{ product.hsncode|default:"-" }}</td>
     <td class="text-center">
+        {% if product.has_processed_image %}
+        <span class="badge badge-phoenix badge-phoenix-success fs-11" title="Transparent PNG ready">
+            <i class="fas fa-check-circle me-1"></i>Ready
+        </span>
+        {% else %}
+        <span class="badge badge-phoenix badge-phoenix-warning fs-11" title="Raw image only">
+            <i class="fas fa-clock me-1"></i>Raw
+        </span>
+        {% endif %}
+    </td>
+    <td class="text-center">
         {% if product.status == 1 %}
         <span class="badge badge-phoenix badge-phoenix-success fs-10">Active</span>
         {% else %}
         <span class="badge badge-phoenix badge-phoenix-secondary fs-10">Inactive</span>
         {% endif %}
     </td>
-    <td class="text-end pe-4 text-body-tertiary fs-10">
-        {{ product.created_at|date:"d M Y" }}
+    <td class="text-end pe-4">
+        <div class="d-inline-flex align-items-center gap-1">
+            {% if product.has_processed_image %}
+            <a href="{{ product.processed_image_url }}" target="_blank" class="btn btn-phoenix-info btn-xs" title="View transparent watermarked PNG">
+                <i class="fas fa-eye"></i>
+            </a>
+            <button type="button" class="btn btn-phoenix-secondary btn-xs" onclick="processProductImage({{ product.id }}, this)" title="Re-process image">
+                <i class="fas fa-redo"></i>
+            </button>
+            {% else %}
+            <button type="button" class="btn btn-phoenix-primary btn-xs rounded-pill px-2" onclick="processProductImage({{ product.id }}, this)" title="Remove Background & Add Logo">
+                <i class="fas fa-magic me-1"></i>Process
+            </button>
+            {% endif %}
+        </div>
     </td>
 </tr>
 {% empty %}
 <tr>
-    <td colspan="6" class="text-center py-5 text-body-tertiary">
+    <td colspan="7" class="text-center py-5 text-body-tertiary">
         <span class="fas fa-box-open fa-3x mb-3 text-body-quaternary d-block"></span>
         <p class="mb-0 fs-9">No products found matching criteria.</p>
     </td>

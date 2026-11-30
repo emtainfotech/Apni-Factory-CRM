@@ -207,11 +207,15 @@ def dashboard(request):
     waiting_first_call_leads = waiting_first_call_qs.order_by('-created_at')[:10]
 
     # 2. Today's Scheduled Follow-ups
-    todays_followups = CallLog.objects.filter(
+    todays_followups = list(CallLog.objects.filter(
         Q(employee=request.user) | Q(customer__assigned_to=request.user),
         follow_up_date__date=today
-    ).select_related('customer').order_by('follow_up_date')
-    todays_followups_count = todays_followups.count()
+    ).select_related('customer').order_by('follow_up_date'))
+    todays_followups_count = len(todays_followups)
+
+    from core.calendar_helpers import get_followup_google_calendar_url
+    for f in todays_followups:
+        f.google_calendar_url = get_followup_google_calendar_url(f)
 
     overdue_followups_count = CallLog.objects.filter(
         Q(employee=request.user) | Q(customer__assigned_to=request.user),
@@ -2932,4 +2936,125 @@ def whatsapp_start_new_chat(request):
         'sent_chat': sent_chat,
         'redirect_url': f"/employee/whatsapp/?customer_id={customer.id}"
     })
+
+
+# =========================================================================
+# FOLLOW-UP GOOGLE CALENDAR & REMINDERS (EMPLOYEE SCOPED)
+# =========================================================================
+
+@login_required
+@employee_required
+def followup_calendar(request):
+    """Interactive personal follow-up calendar for the employee."""
+    from core.models import CallLog
+    today = timezone.localdate()
+    
+    my_followups = CallLog.objects.filter(
+        Q(employee=request.user) | Q(customer__assigned_to=request.user),
+        follow_up_date__isnull=False
+    )
+    today_count = my_followups.filter(follow_up_date__date=today).count()
+    overdue_count = my_followups.filter(follow_up_date__date__lt=today).count()
+    upcoming_count = my_followups.filter(follow_up_date__date__gt=today).count()
+    
+    context = {
+        'today_followups_count': today_count,
+        'overdue_count': overdue_count,
+        'upcoming_count': upcoming_count,
+    }
+    return render(request, 'employee_portal/followup_calendar.html', context)
+
+
+@login_required
+@employee_required
+def download_followup_ics(request, call_log_id):
+    """Downloads an .ics calendar file for standard import into Google Calendar or Outlook."""
+    from core.models import CallLog
+    from core.calendar_helpers import generate_ics_calendar
+    
+    f = get_object_or_404(CallLog, id=call_log_id)
+    # Check permission
+    if f.employee != request.user and f.customer.assigned_to != request.user and request.user.role not in ['admin', 'manager'] and not request.user.is_superuser:
+        raise Http404("Not authorized")
+        
+    ics_text = generate_ics_calendar(f)
+    response = HttpResponse(ics_text, content_type='text/calendar; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="followup-{f.id}.ics"'
+    return response
+
+
+@login_required
+def followup_reminders_api(request):
+    """
+    Active polling endpoint for the Employee Dashboard Reminder Popup:
+    Checks for scheduled follow-ups:
+    1. Before 30 min ('due_soon'): 0 < (follow_up_date - now) <= 30 mins
+    2. At time of follow-up / Due now ('due_now'): (follow_up_date - now) <= 0 and today/active
+    """
+    from core.models import CallLog
+    from core.calendar_helpers import get_followup_google_calendar_url
+    
+    now = timezone.now()
+    today = timezone.localdate()
+    
+    # Query follow-ups for this employee scheduled for today or overdue
+    followups = CallLog.objects.filter(
+        Q(employee=request.user) | Q(customer__assigned_to=request.user),
+        follow_up_date__isnull=False,
+        follow_up_date__date__lte=today
+    ).select_related('customer').order_by('follow_up_date')
+    
+    reminders = []
+    
+    for f in followups:
+        f_dt = f.follow_up_date
+        f_dt_local = timezone.localtime(f_dt)
+        diff_sec = (f_dt - now).total_seconds()
+        diff_mins = int(diff_sec // 60)
+        
+        urgency = None
+        urgency_label = ""
+        
+        if 0 < diff_sec <= 1800:  # Within 30 minutes (0 to 30 min)
+            urgency = 'due_soon'
+            urgency_label = f"Due in {diff_mins} min ({f_dt_local.strftime('%I:%M %p')})"
+        elif -28800 <= diff_sec <= 0:  # Due now or up to 8 hours overdue today
+            urgency = 'due_now'
+            overdue_mins = abs(diff_mins)
+            if overdue_mins <= 5:
+                urgency_label = f"DUE RIGHT NOW! ({f_dt_local.strftime('%I:%M %p')})"
+            else:
+                urgency_label = f"Overdue by {overdue_mins} min ({f_dt_local.strftime('%I:%M %p')})"
+                
+        if urgency:
+            c = f.customer
+            c_name = getattr(c, 'display_title', '') or getattr(c, 'name', '') or getattr(c, 'phone', 'Client')
+            reminders.append({
+                'id': f.id,
+                'customer_id': c.id,
+                'customer_name': c_name,
+                'customer_type': 'seller' if getattr(c, 'customer_type', '') == 'seller' else 'buyer',
+                'phone': getattr(c, 'phone', ''),
+                'scheduled_time': f_dt_local.strftime('%I:%M %p IST'),
+                'scheduled_date': f_dt_local.strftime('%d %b %Y'),
+                'minutes_diff': diff_mins,
+                'urgency': urgency,  # 'due_soon' or 'due_now'
+                'urgency_label': urgency_label,
+                'remark': f.remark or 'Scheduled Follow-up Callback',
+                'google_calendar_url': get_followup_google_calendar_url(f),
+                'profile_url': reverse('employee_portal:customer_detail', kwargs={'customer_id': c.id}),
+                'call_url': f"tel:{c.phone}" if getattr(c, 'phone', '') else "#",
+                'whatsapp_url': f"{reverse('employee_portal:whatsapp_inbox')}?customer_id={c.id}",
+                'ics_url': reverse('employee_portal:download_followup_ics', kwargs={'call_log_id': f.id}),
+            })
+            
+    reminders.sort(key=lambda x: (0 if x['urgency'] == 'due_now' else 1, x['minutes_diff']))
+    
+    return JsonResponse({
+        'status': 'success',
+        'count': len(reminders),
+        'reminders': reminders,
+        'server_time': timezone.localtime(now).strftime('%I:%M %p')
+    })
+
 

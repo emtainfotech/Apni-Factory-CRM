@@ -289,6 +289,18 @@
                                             </div>
                                         </li>
 
+                                        <li class="nav-item">
+                                            <div class="nav-item-wrapper">
+                                                <a class="nav-link {% if 'followup-calendar' in request.path %}active{% endif %}"
+                                                    href="{% url 'employee_portal:followup_calendar' %}">
+                                                    <div class="d-flex align-items-center">
+                                                        <span class="nav-link-icon"><span data-feather="clock"></span></span>
+                                                        <span class="nav-link-text">Follow-up Calendar</span>
+                                                    </div>
+                                                </a>
+                                            </div>
+                                        </li>
+
                     </ul>
                 </div>
             </div>
@@ -1123,5 +1135,8 @@
         setInterval(pollChatBadge, 8000);
     })();
     </script>
+
+    <!-- Follow-up Reminder Modal (Before 30 min & At Time Alert) -->
+    {% include 'employee_portal/partials/followup_reminder_modal.html' %}
 </body>
 </html>

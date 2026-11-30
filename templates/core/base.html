@@ -290,6 +290,16 @@
                                         </li>
 
                                         <li class="nav-item">
+                                            <a class="nav-link {% if 'followup-calendar' in request.path %}active{% endif %}"
+                                                href="{% url 'followup_calendar' %}">
+                                                <div class="d-flex align-items-center">
+                                                    <span class="nav-link-icon"><span data-feather="clock"></span></span>
+                                                    <span class="nav-link-text">Follow-up Calendar</span>
+                                                </div>
+                                            </a>
+                                        </li>
+
+                                        <li class="nav-item">
                                             <a class="nav-link {% if url_name == 'customer_list' %}active{% endif %}"
                                                 href="{% url 'customer_list' %}">
                                                 <div class="d-flex align-items-center">

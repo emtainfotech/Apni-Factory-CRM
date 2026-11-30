@@ -434,6 +434,14 @@
 
                 <!-- TAB 2: Scheduled Follow-ups -->
                 <div class="tab-pane fade" id="tab-followups" role="tabpanel" aria-labelledby="tab-followups-btn">
+                    <div class="p-3 bg-body-tertiary border-bottom border-translucent d-flex justify-content-between align-items-center">
+                        <span class="fs-10 text-uppercase fw-bold text-body-tertiary">
+                            <i class="fas fa-calendar-alt text-primary me-1"></i>Today's Scheduled Outreach Callbacks
+                        </span>
+                        <a href="{% url 'employee_portal:followup_calendar' %}" class="btn btn-phoenix-primary btn-xs rounded-pill">
+                            <i class="fas fa-external-link-alt me-1"></i>Open Full Follow-Up Calendar
+                        </a>
+                    </div>
                     <div class="table-responsive">
                         <table class="table table-hover table-sm fs-9 mb-0 align-middle">
                             <thead class="bg-body-secondary text-body-secondary text-uppercase fs-10">
@@ -472,6 +480,11 @@
                                     </td>
                                     <td class="text-end pe-4">
                                         <div class="d-inline-flex gap-1">
+                                            {% if f.google_calendar_url %}
+                                            <a href="{{ f.google_calendar_url }}" target="_blank" class="btn btn-phoenix-danger btn-xs" title="Add event to Google Calendar">
+                                                <i class="fab fa-google me-1"></i>Cal
+                                            </a>
+                                            {% endif %}
                                             <a href="tel:{{ f.customer.phone }}" class="btn btn-phoenix-success btn-xs" title="Call directly">
                                                 <i class="fas fa-phone-alt me-1"></i>Call
                                             </a>

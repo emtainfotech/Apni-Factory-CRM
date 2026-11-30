@@ -6,6 +6,9 @@ app_name = 'employee_portal'
 urlpatterns = [
     # Dashboard Home
     path('dashboard/', views.dashboard, name='dashboard'),
+    path('followup-calendar/', views.followup_calendar, name='followup_calendar'),
+    path('followup-ics/<int:call_log_id>/', views.download_followup_ics, name='download_followup_ics'),
+    path('api/followup-reminders/', views.followup_reminders_api, name='followup_reminders_api'),
     
     # Attendance Controls
     path('attendance/', views.attendance_history, name='attendance_history'),

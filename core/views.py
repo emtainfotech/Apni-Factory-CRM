@@ -1978,6 +1978,8 @@ def product_list(request):
     
     IMAGE_PREFIX = "https://panel.apnifactory.co.in/storage/app/public/"
     
+    from .services.product_image_processor import get_clean_png_name
+
     # Enhance product objects with extra data
     for p in products:
         p.image_url = f"{IMAGE_PREFIX}{p.image}" if p.image else None
@@ -1986,6 +1988,16 @@ def product_list(request):
         # Fetch vendor name
         vendor = HostingerUser.objects.filter(id=p.user_id).values_list('name', flat=True).first()
         p.vendor_name = vendor if vendor else "Unknown"
+
+        # Check if transparent watermarked image exists locally
+        clean_name = get_clean_png_name(p.image) if p.image else None
+        crm_file = os.path.join(settings.MEDIA_ROOT, 'product', clean_name) if clean_name else None
+        if crm_file and os.path.exists(crm_file) and os.path.getsize(crm_file) > 2000:
+            p.has_processed_image = True
+            p.processed_image_url = f"/media/product/{clean_name}"
+        else:
+            p.has_processed_image = False
+            p.processed_image_url = None
 
     context = {
         'products': products,
@@ -7579,3 +7591,169 @@ def whatsapp_report_delete(request, recipient_id):
     recipient.delete()
     messages.warning(request, f"Removed recipient {name} ({phone}) from WhatsApp reports.")
     return redirect('whatsapp_report_settings')
+
+
+# =========================================================================
+# FOLLOW-UP GOOGLE CALENDAR & REMINDERS (ADMIN & MANAGER)
+# =========================================================================
+
+@login_required
+@user_passes_test(lambda u: u.role in ['admin', 'manager'] or u.is_superuser)
+def followup_calendar_view(request):
+    """
+    Admin & Manager Follow-up Calendar:
+    Displays interactive month/week/day calendar of all employee customer follow-up calls,
+    with direct Google Calendar sync, party type filters, and employee filters.
+    """
+    from .models import CallLog, User
+    employees = User.objects.filter(is_active=True).order_by('first_name', 'username')
+    
+    # Quick statistics
+    today = timezone.localdate()
+    today_followups_count = CallLog.objects.filter(follow_up_date__date=today).count()
+    overdue_count = CallLog.objects.filter(follow_up_date__date__lt=today, follow_up_date__isnull=False).count()
+    upcoming_count = CallLog.objects.filter(follow_up_date__date__gt=today).count()
+    
+    context = {
+        'employees': employees,
+        'today_followups_count': today_followups_count,
+        'overdue_count': overdue_count,
+        'upcoming_count': upcoming_count,
+    }
+    return render(request, 'core/followup_calendar.html', context)
+
+
+@login_required
+def followup_calendar_events_api(request):
+    """
+    Returns JSON events for FullCalendar.
+    Admins/managers can see all follow-ups (or filter by employee).
+    Employees see only their own assigned follow-ups.
+    """
+    from .models import CallLog, User
+    from .calendar_helpers import get_followup_google_calendar_url
+    
+    is_admin_or_mgr = request.user.role in ['admin', 'manager'] or request.user.is_superuser
+    employee_id = request.GET.get('employee_id')
+    party_type = request.GET.get('party_type')  # buyer / seller
+    
+    qs = CallLog.objects.filter(follow_up_date__isnull=False).select_related('customer', 'employee')
+    
+    if not is_admin_or_mgr:
+        # Regular employee: only own calls or assigned customers
+        qs = qs.filter(Q(employee=request.user) | Q(customer__assigned_to=request.user))
+    else:
+        if employee_id and employee_id.isdigit():
+            qs = qs.filter(Q(employee_id=int(employee_id)) | Q(customer__assigned_to_id=int(employee_id)))
+            
+    if party_type in ['buyer', 'seller']:
+        qs = qs.filter(customer__customer_type=party_type)
+        
+    # Date range filter from FullCalendar
+    start_str = request.GET.get('start')
+    end_str = request.GET.get('end')
+    if start_str and end_str:
+        try:
+            qs = qs.filter(follow_up_date__date__gte=start_str[:10], follow_up_date__date__lte=end_str[:10])
+        except Exception:
+            pass
+            
+    today = timezone.localdate()
+    events = []
+    
+    for f in qs[:500]:
+        c = f.customer
+        c_title = getattr(c, 'display_title', '') or getattr(c, 'name', '') or getattr(c, 'phone', 'Client')
+        f_date = f.follow_up_date
+        f_date_local = timezone.localtime(f_date)
+        
+        # Color coding: Red for overdue, warning for today, success/info for upcoming
+        if f_date.date() < today:
+            class_name = "text-danger border-start border-3 border-danger"
+            status_label = "Overdue"
+        elif f_date.date() == today:
+            class_name = "text-warning border-start border-3 border-warning"
+            status_label = "Today"
+        else:
+            class_name = "text-info border-start border-3 border-info"
+            status_label = "Upcoming"
+            
+        rep_name = f.employee.get_full_name() or f.employee.username if f.employee else "Unassigned"
+        party_label = "Seller" if getattr(c, 'customer_type', '') == 'seller' else "Buyer"
+        
+        events.append({
+            'id': f.id,
+            'title': f"{c_title} ({party_label})",
+            'start': f_date_local.strftime('%Y-%m-%dT%H:%M:%S'),
+            'end': (f_date_local + datetime.timedelta(minutes=30)).strftime('%Y-%m-%dT%H:%M:%S'),
+            'className': class_name,
+            'extendedProps': {
+                'call_log_id': f.id,
+                'customer_id': c.id,
+                'customer_name': c_title,
+                'phone': getattr(c, 'phone', ''),
+                'party_type': party_label,
+                'employee_name': rep_name,
+                'remark': f.remark or 'Scheduled Follow-up Callback',
+                'status_label': status_label,
+                'time_formatted': f_date_local.strftime('%I:%M %p'),
+                'date_formatted': f_date_local.strftime('%d %b %Y'),
+                'google_calendar_url': get_followup_google_calendar_url(f),
+                'detail_url': reverse('customer_profile', kwargs={'customer_id': c.id}) if is_admin_or_mgr else reverse('employee_portal:customer_detail', kwargs={'customer_id': c.id}),
+                'call_url': f"tel:{c.phone}" if getattr(c, 'phone', '') else "#",
+                'whatsapp_url': f"{reverse('whatsapp_inbox')}?customer_id={c.id}" if is_admin_or_mgr else f"{reverse('employee_portal:whatsapp_inbox')}?customer_id={c.id}",
+                'ics_url': reverse('download_followup_ics', kwargs={'call_log_id': f.id}),
+            }
+        })
+        
+    return JsonResponse(events, safe=False)
+
+
+@login_required
+def download_followup_ics(request, call_log_id):
+    """Downloads an .ics calendar file for standard import into Google Calendar or Outlook."""
+    from .models import CallLog
+    from .calendar_helpers import generate_ics_calendar
+    
+    f = get_object_or_404(CallLog, id=call_log_id)
+    ics_text = generate_ics_calendar(f)
+    
+    response = HttpResponse(ics_text, content_type='text/calendar; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="followup-{f.id}.ics"'
+    return response
+
+
+@login_required
+@user_passes_test(is_admin)
+def trigger_product_images_sync(request):
+    """Starts background batch processing to remove background and add watermark logo to all products."""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Method not allowed'}, status=405)
+    
+    only_missing = request.POST.get('only_missing', 'true').lower() in ['true', '1', 'yes']
+    from .services.product_image_processor import start_batch_processing
+    ok, msg = start_batch_processing(only_missing=only_missing)
+    if ok:
+        return JsonResponse({'status': 'success', 'message': msg})
+    return JsonResponse({'status': 'error', 'message': msg}, status=400)
+
+
+@login_required
+def product_images_sync_status(request):
+    """Returns current batch status of product image background removal & logo watermark."""
+    from .services.product_image_processor import get_sync_status
+    return JsonResponse(get_sync_status())
+
+
+@login_required
+@user_passes_test(is_admin)
+def process_single_product_image(request, product_id):
+    """Processes background removal and logo watermark for a single product immediately."""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Method not allowed'}, status=405)
+    
+    from .services.product_image_processor import process_product_image
+    force = request.POST.get('force', 'true').lower() in ['true', '1', 'yes']
+    result = process_product_image(product_id, force=force)
+    return JsonResponse(result)
+

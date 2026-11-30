@@ -8,7 +8,11 @@
             <h2 class="mb-0">Product Management</h2>
             <p class="text-body-tertiary mb-0">Browse and filter remote products uploaded on the application.</p>
         </div>
-        <div class="col-auto">
+        <div class="col-auto d-flex align-items-center gap-2">
+            <!-- SCRIPT RUN BUTTON FOR BACKGROUND REMOVAL & LOGO WATERMARK -->
+            <button type="button" class="btn btn-primary rounded-pill shadow-sm" data-bs-toggle="modal" data-bs-target="#imageProcessingModal">
+                <i class="fas fa-magic me-2"></i>Run AI Background Removal & Logo
+            </button>
             <span class="badge badge-phoenix badge-phoenix-info fs-8">App Products</span>
         </div>
     </div>
@@ -62,6 +66,227 @@
         </div>
     </div>
 </div>
+
+<!-- ========================================================================= -->
+<!-- MODAL: AI BACKGROUND REMOVAL & LOGO WATERMARK SCRIPT RUNNER               -->
+<!-- ========================================================================= -->
+<div class="modal fade" id="imageProcessingModal" tabindex="-1" aria-labelledby="imageProcessingModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-primary text-white py-3">
+                <h5 class="modal-title d-flex align-items-center text-white" id="imageProcessingModalLabel">
+                    <i class="fas fa-magic me-2"></i>AI Product Image Processor
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="alert alert-subtle-primary border-0 d-flex align-items-start mb-4">
+                    <i class="fas fa-info-circle text-primary fs-7 me-3 mt-1"></i>
+                    <div>
+                        <h6 class="alert-heading fw-bold mb-1">Automated Background Removal & Branding</h6>
+                        <p class="mb-0 fs-10 text-body-tertiary">
+                            This script downloads high-resolution product photos from the server, strips the background using artificial intelligence (<code>rembg</code>), applies the official <strong>Apni Factory</strong> logo watermark in the corner, and saves transparent PNGs directly for both the <strong>CRM</strong> and the <strong>Website</strong>.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Processing Options -->
+                <div class="card border border-translucent bg-body-subtle mb-4">
+                    <div class="card-body p-3">
+                        <h6 class="fs-10 text-uppercase fw-bold text-body-tertiary mb-3">Sync Settings</h6>
+                        <div class="form-check form-switch mb-2">
+                            <input class="form-check-input" type="checkbox" id="checkOnlyMissing" checked>
+                            <label class="form-check-label fw-semibold fs-9" for="checkOnlyMissing">
+                                Process only new / unconverted product images <span class="badge badge-phoenix badge-phoenix-success ms-1 fs-11">Recommended & Fast</span>
+                            </label>
+                            <div class="text-body-tertiary fs-10 ms-4">Skips products that already have a converted transparent PNG with logo in storage.</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Live Progress Section -->
+                <div id="syncProgressSection">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fs-9 fw-bold text-body-highlight">
+                            Status: <span id="syncStatusBadge" class="badge badge-phoenix badge-phoenix-secondary">Idle</span>
+                        </span>
+                        <span class="fs-9 fw-semibold text-body-tertiary" id="syncCountLabel">0 / 0 Products</span>
+                    </div>
+
+                    <div class="progress mb-3" style="height: 12px; border-radius: 6px;">
+                        <div id="syncProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary" role="progressbar" style="width: 0%;" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"></div>
+                    </div>
+
+                    <div class="p-3 bg-body-tertiary rounded border border-translucent">
+                        <div class="d-flex align-items-center justify-content-between mb-1">
+                            <span class="fs-10 text-uppercase fw-bold text-body-tertiary">Current Activity:</span>
+                            <span class="fs-10 text-success fw-bold" id="syncSuccessCount">0 Succeeded</span>
+                        </div>
+                        <div class="fs-9 text-body-highlight fw-medium text-truncate" id="syncCurrentItemText">
+                            Ready to start. Click the button below to run image processing.
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer border-top-0 pt-0 pb-4 px-4">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button>
+                <button type="button" class="btn btn-primary px-4" id="btnStartBatchSync">
+                    <i class="fas fa-play me-2"></i>Start Image Processing
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let syncPollTimer = null;
+
+    function getCookie(name) {
+        let cookieValue = null;
+        if (document.cookie && document.cookie !== '') {
+            const cookies = document.cookie.split(';');
+            for (let i = 0; i < cookies.length; i++) {
+                const cookie = cookies[i].trim();
+                if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                    cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                    break;
+                }
+            }
+        }
+        return cookieValue;
+    }
+
+    function checkSyncStatus() {
+        fetch('{% url "product_images_sync_status" %}')
+            .then(r => r.json())
+            .then(data => {
+                const isRunning = data.is_running;
+                const total = data.total || 0;
+                const processed = data.processed || 0;
+                const pct = total > 0 ? Math.round((processed / total) * 100) : 0;
+
+                const bar = document.getElementById('syncProgressBar');
+                const badge = document.getElementById('syncStatusBadge');
+                const countLbl = document.getElementById('syncCountLabel');
+                const currentTxt = document.getElementById('syncCurrentItemText');
+                const successLbl = document.getElementById('syncSuccessCount');
+                const startBtn = document.getElementById('btnStartBatchSync');
+
+                bar.style.width = pct + '%';
+                bar.innerText = pct + '%';
+                countLbl.innerText = `${processed} / ${total} Products`;
+                successLbl.innerText = `${data.success_count || 0} Succeeded${data.error_count ? ` (${data.error_count} errors)` : ''}`;
+                currentTxt.innerText = data.current_product || data.message || 'Processing...';
+
+                if (isRunning) {
+                    badge.className = 'badge badge-phoenix badge-phoenix-warning';
+                    badge.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Running';
+                    startBtn.disabled = true;
+                    startBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Processing...';
+                } else {
+                    if (processed > 0 && processed >= total) {
+                        badge.className = 'badge badge-phoenix badge-phoenix-success';
+                        badge.innerText = 'Completed';
+                        startBtn.disabled = false;
+                        startBtn.innerHTML = '<i class="fas fa-redo me-2"></i>Run Again';
+                        bar.classList.remove('progress-bar-animated', 'progress-bar-striped');
+                        clearInterval(syncPollTimer);
+                        syncPollTimer = null;
+                    } else {
+                        badge.className = 'badge badge-phoenix badge-phoenix-secondary';
+                        badge.innerText = 'Idle';
+                        startBtn.disabled = false;
+                        startBtn.innerHTML = '<i class="fas fa-play me-2"></i>Start Image Processing';
+                        clearInterval(syncPollTimer);
+                        syncPollTimer = null;
+                    }
+                }
+            })
+            .catch(() => {});
+    }
+
+    document.getElementById('btnStartBatchSync')?.addEventListener('click', function() {
+        const onlyMissing = document.getElementById('checkOnlyMissing').checked;
+        const formData = new FormData();
+        formData.append('only_missing', onlyMissing ? 'true' : 'false');
+
+        const btn = this;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Starting...';
+
+        fetch('{% url "trigger_product_images_sync" %}', {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': getCookie('csrftoken')
+            },
+            body: formData
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.status === 'success') {
+                if (syncPollTimer) clearInterval(syncPollTimer);
+                syncPollTimer = setInterval(checkSyncStatus, 2000);
+                checkSyncStatus();
+            } else {
+                alert(data.message || 'Could not start processing.');
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-play me-2"></i>Start Image Processing';
+            }
+        })
+        .catch(err => {
+            alert('Failed to trigger background processing: ' + err);
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-play me-2"></i>Start Image Processing';
+        });
+    });
+
+    // Per-row single product image processor
+    function processProductImage(productId, btnElem) {
+        if (!confirm('Run background removal and watermark logo for this product image now?')) return;
+        const origHtml = btnElem.innerHTML;
+        btnElem.disabled = true;
+        btnElem.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>';
+
+        const formData = new FormData();
+        formData.append('force', 'true');
+
+        fetch(`/core/products/process-single-image/${productId}/`, {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': getCookie('csrftoken')
+            },
+            body: formData
+        })
+        .then(r => r.json())
+        .then(data => {
+            btnElem.disabled = false;
+            btnElem.innerHTML = origHtml;
+            if (data.status === 'success') {
+                // Find image in this row and reload it
+                const row = btnElem.closest('tr');
+                if (row) {
+                    const img = row.querySelector('img');
+                    if (img && data.url) {
+                        img.src = data.url + '?t=' + new Date().getTime();
+                    }
+                }
+                alert(`Product "${data.product_name}" image successfully processed with background removed and logo watermark added!`);
+            } else {
+                alert(data.message || 'Error processing product image.');
+            }
+        })
+        .catch(err => {
+            btnElem.disabled = false;
+            btnElem.innerHTML = origHtml;
+            alert('Request failed: ' + err);
+        });
+    }
+
+    // Check status on modal open
+    document.getElementById('imageProcessingModal')?.addEventListener('show.bs.modal', function() {
+        checkSyncStatus();
+    });
+</script>
 
 <style>
     .w-fit-content { width: fit-content; }
