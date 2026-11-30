@@ -4610,9 +4610,10 @@ def is_admin_or_manager(user):
 @login_required
 @user_passes_test(is_admin_or_manager)
 def lead_kanban(request):
-    """Enables admins to view and manage leads in a Kanban column layout."""
+    """Enables admins to view and manage leads in an optimized, paginated Kanban layout."""
     from .forms import CustomerModalForm
-    
+    from .services.kanban_service import get_kanban_board_data
+
     if request.method == 'POST':
         form = CustomerModalForm(request.POST)
         if form.is_valid():
@@ -4625,28 +4626,89 @@ def lead_kanban(request):
             messages.error(request, "Failed to create lead. Please check the form errors.")
     else:
         form = CustomerModalForm()
-        
-    customers = Customer.objects.all().select_related('assigned_to')
-    
-    # Filter customers by column
-    leads = customers.filter(status='lead')
-    prospects = customers.filter(status='prospect')
-    active_customers = customers.filter(status='customer')
-    inactive = customers.filter(status='inactive')
-    lost = customers.filter(status='lost')
-    
-    employees = User.objects.filter(is_active=True).exclude(is_superuser=True)
-    
-    context = {
-        'leads': leads,
-        'prospects': prospects,
-        'active_customers': active_customers,
-        'inactive': inactive,
-        'lost': lost,
-        'employees': employees,
-        'form': form,
+
+    board_data = get_kanban_board_data(request.user, is_admin=True, request_get=request.GET)
+    board_data['form'] = form
+
+    return render(request, 'core/lead_kanban.html', board_data)
+
+
+@login_required
+@user_passes_test(is_admin_or_manager)
+def kanban_column_content(request, status):
+    """AJAX endpoint: Returns paginated cards for a single Kanban column."""
+    from .services.kanban_service import (
+        get_kanban_base_queryset, get_kanban_column_page,
+        KANBAN_COLUMNS_CONFIG, STATUS_COLOR_MAP
+    )
+
+    col_config = next((c for c in KANBAN_COLUMNS_CONFIG if c['status'] == status), None)
+    if not col_config:
+        return HttpResponse("Column not found", status=404)
+
+    filters = {
+        'q': request.GET.get('q', ''),
+        'assigned_to': request.GET.get('assigned_to', ''),
+        'lead_source': request.GET.get('lead_source', ''),
     }
-    return render(request, 'core/lead_kanban.html', context)
+    base_qs = get_kanban_base_queryset(request.user, is_admin=True, filters=filters)
+    page_num = request.GET.get('page', 1)
+
+    page_obj, paginator, total_count = get_kanban_column_page(base_qs, status, page_number=page_num)
+
+    col_data = {
+        'status': status,
+        'title': col_config['title'],
+        'badge_color': col_config['badge_color'],
+        'border_color': col_config['border_color'],
+        'icon': col_config['icon'],
+        'page_param': col_config['page_param'],
+        'page_obj': page_obj,
+        'paginator': paginator,
+        'total_count': total_count,
+    }
+
+    context = {
+        'col': col_data,
+        'page_obj': page_obj,
+        'badge_color': col_config['badge_color'],
+        'is_employee': False,
+    }
+
+    # If append=true, return just the cards batch for seamless Load More
+    if request.GET.get('append') == 'true' or request.GET.get('format') == 'cards':
+        return render(request, 'core/partials/kanban_cards_batch.html', context)
+
+    # Otherwise return the complete column body with paginator footer
+    return render(request, 'core/partials/kanban_column_body.html', context)
+
+
+@login_required
+@user_passes_test(is_admin_or_manager)
+def kanban_transfer_card(request):
+    """AJAX endpoint: Instantly transfers card to a new stage without page reload."""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'POST method required.'}, status=405)
+
+    import json
+    customer_id = request.POST.get('customer_id')
+    new_status = request.POST.get('new_status')
+
+    # Support JSON payload if sent as Content-Type: application/json
+    if not customer_id and request.body:
+        try:
+            body_data = json.loads(request.body.decode('utf-8'))
+            customer_id = body_data.get('customer_id')
+            new_status = body_data.get('new_status')
+        except Exception:
+            pass
+
+    if not customer_id or not new_status:
+        return JsonResponse({'status': 'error', 'message': 'Missing customer_id or new_status.'}, status=400)
+
+    from .services.kanban_service import transfer_lead_stage
+    res = transfer_lead_stage(customer_id, new_status, request.user, is_admin=True)
+    return JsonResponse(res)
 
 
 @login_required

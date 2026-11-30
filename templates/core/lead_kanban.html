@@ -7,7 +7,7 @@
 {% block content %}
 <style>
     .content {
-        padding-top: calc(var(--phoenix-navbar-top-height, 4rem) + 0.6rem) !important;
+        padding-top: calc(var(--phoenix-navbar-top-height, 4rem) + 0.5rem) !important;
         padding-bottom: 0.5rem !important;
         padding-left: 1.25rem !important;
         padding-right: 1.25rem !important;
@@ -33,7 +33,7 @@
         display: flex !important;
         flex-direction: row !important;
         align-items: stretch !important;
-        gap: 1rem !important;
+        gap: 1.25rem !important;
         overflow-x: auto !important;
         overflow-y: hidden !important;
         flex: 1 1 auto !important;
@@ -44,14 +44,16 @@
     .kanban-column {
         display: flex !important;
         flex-direction: column !important;
-        width: 300px !important;
-        min-width: 300px !important;
-        max-width: 300px !important;
+        width: 320px !important;
+        min-width: 320px !important;
+        max-width: 320px !important;
         height: 100% !important;
-        border-radius: 0.5rem !important;
-        background-color: var(--phoenix-kanban-column-bg) !important;
+        border-radius: 0.75rem !important;
+        background-color: var(--phoenix-kanban-column-bg, var(--phoenix-card-bg, #f5f7fa)) !important;
+        border: 1px solid var(--phoenix-border-color, rgba(0, 0, 0, 0.08)) !important;
         flex-shrink: 0 !important;
         overflow: hidden !important;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03) !important;
     }
     .kanban-column-header {
         flex-shrink: 0 !important;
@@ -61,131 +63,152 @@
         overflow-y: auto !important;
         overflow-x: hidden !important;
         padding: 0.5rem !important;
-        min-height: 150px !important;
+        min-height: 160px !important;
     }
-    /* Hide footer on Kanban page */
-    .footer {
-        display: none !important;
+    .kanban-column-footer {
+        flex-shrink: 0 !important;
+    }
+    .kanban-ghost-card {
+        opacity: 0.45;
+        background-color: var(--phoenix-primary-subtle, #e0edff) !important;
+        border: 2px dashed var(--phoenix-primary, #3874ff) !important;
+        border-radius: 0.5rem;
+    }
+    .kanban-drag-card {
+        cursor: grabbing !important;
+        transform: rotate(2deg);
+        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18) !important;
+    }
+    .kanban-column.drag-over-active {
+        border-color: var(--phoenix-primary) !important;
+        background-color: rgba(56, 116, 255, 0.04) !important;
+    }
+    .kanban-column-loading {
+        position: relative;
+        pointer-events: none;
+        opacity: 0.6;
+    }
+    /* Toast notifications positioning */
+    #kanban-toast-container {
+        position: fixed;
+        bottom: 1.5rem;
+        right: 1.5rem;
+        z-index: 1090;
+        pointer-events: none;
+    }
+    #kanban-toast-container .toast {
+        pointer-events: auto;
     }
 </style>
-<div class="pb-5" id="kanban-board-wrapper">
-    <!-- Header Area -->
-    <div class="row g-4 mb-4">
-        <div class="col-12">
-            <div class="d-flex flex-wrap justify-content-between align-items-center">
+
+<div id="kanban-board-wrapper">
+    <!-- Header & Action Controls -->
+    <div class="row g-2 align-items-center justify-content-between mb-3 flex-shrink-0">
+        <div class="col-12 col-md-auto">
+            <div class="d-flex align-items-center">
+                <span class="fas fa-columns text-primary fs-3 me-2"></span>
                 <div>
-                    <h2 class="mb-2 text-bold text-body-highlight"><span class="fas fa-columns me-2 text-primary"></span>Lead Kanban Command</h2>
-                    <h5 class="text-body-tertiary fw-semibold">Interactive Client Lifecycle Management & Status Progression</h5>
-                </div>
-                <div>
-                    <button class="btn btn-primary btn-sm px-4" data-bs-toggle="modal" data-bs-target="#quickAddLeadModal">
-                        <span class="fas fa-plus me-2"></span>Quick Add Lead
-                    </button>
-                    <a href="{% url 'dashboard_admin' %}" class="btn btn-phoenix-secondary btn-sm px-3 ms-2">
-                        <span class="fas fa-arrow-left me-2"></span>Back to Command Center
-                    </a>
+                    <div class="d-flex align-items-center gap-2">
+                        <h3 class="mb-0 fw-bold text-body-highlight">Lead Kanban Command</h3>
+                        <span class="badge badge-phoenix badge-phoenix-primary fs-10 px-2 fw-bold" id="board-grand-total">
+                            {{ grand_total }} Leads
+                        </span>
+                    </div>
+                    <p class="text-body-tertiary fs-10 mb-0 fw-semibold">Interactive Client Lifecycle Management, Transferable Stages & Paginated Columns</p>
                 </div>
             </div>
         </div>
+
+        <div class="col-12 col-md-auto d-flex align-items-center gap-2">
+            <button class="btn btn-primary btn-sm px-3 shadow-sm" data-bs-toggle="modal" data-bs-target="#quickAddLeadModal">
+                <span class="fas fa-user-plus me-2"></span>Quick Add Lead
+            </button>
+            <button class="btn btn-phoenix-secondary btn-sm px-3" onclick="window.location.reload();" title="Refresh Board">
+                <span class="fas fa-sync-alt me-1"></span>Refresh
+            </button>
+            <a href="{% url 'dashboard_admin' %}" class="btn btn-phoenix-default btn-sm px-3" title="Back to Command Center">
+                <span class="fas fa-arrow-left me-1"></span>Command Center
+            </a>
+        </div>
     </div>
 
-    <!-- Django Messages inside the board wrapper for HTMX feedback -->
+    <!-- Filter & Search Toolbar -->
+    <div class="card bg-body-emphasis border border-translucent shadow-none rounded-3 mb-3 p-2 flex-shrink-0">
+        <form method="GET" action="{% url 'lead_kanban' %}" id="kanban-filter-form" class="row g-2 align-items-center">
+            <!-- Search Keyword -->
+            <div class="col-12 col-sm-6 col-md-4 col-lg-3">
+                <div class="input-group input-group-sm">
+                    <span class="input-group-text bg-body border-end-0 text-body-tertiary"><span class="fas fa-search fs-10"></span></span>
+                    <input type="text" name="q" id="filter-search-input" class="form-control form-control-sm border-start-0" 
+                           placeholder="Search company, name, phone, city..." value="{{ filters.q|default:'' }}">
+                    {% if filters.q %}
+                    <button class="btn btn-phoenix-secondary px-2" type="button" onclick="document.getElementById('filter-search-input').value=''; document.getElementById('kanban-filter-form').submit();">
+                        <span class="fas fa-times fs-11"></span>
+                    </button>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Employee Filter (Admin only) -->
+            {% if employees %}
+            <div class="col-12 col-sm-6 col-md-3 col-lg-3">
+                <select name="assigned_to" class="form-select form-select-sm" onchange="document.getElementById('kanban-filter-form').submit();">
+                    <option value="">All Team Members</option>
+                    <option value="unassigned" {% if filters.assigned_to == 'unassigned' %}selected{% endif %}>Unassigned Leads</option>
+                    {% for emp in employees %}
+                    <option value="{{ emp.id }}" {% if filters.assigned_to == emp.id|stringformat:'s' %}selected{% endif %}>
+                        {{ emp.get_full_name|default:emp.username }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% endif %}
+
+            <!-- Lead Source Filter -->
+            <div class="col-6 col-sm-4 col-md-2 col-lg-2">
+                <select name="lead_source" class="form-select form-select-sm" onchange="document.getElementById('kanban-filter-form').submit();">
+                    <option value="">All Lead Sources</option>
+                    {% for src in lead_sources %}
+                    <option value="{{ src }}" {% if filters.lead_source == src %}selected{% endif %}>
+                        {{ src|title }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Submit & Reset Actions -->
+            <div class="col-auto d-flex align-items-center gap-1">
+                <button type="submit" class="btn btn-phoenix-primary btn-sm px-3">
+                    <span class="fas fa-filter me-1"></span>Filter
+                </button>
+                {% if filters.q or filters.assigned_to or filters.lead_source %}
+                <a href="{% url 'lead_kanban' %}" class="btn btn-phoenix-secondary btn-sm px-2 text-danger" title="Clear all filters">
+                    <span class="fas fa-times me-1"></span>Reset
+                </a>
+                {% endif %}
+            </div>
+        </form>
+    </div>
+
+    <!-- Django Messages Area -->
     {% if messages %}
-    <div class="row mb-3">
+    <div class="row mb-2 flex-shrink-0">
         <div class="col-12">
             {% for message in messages %}
-            <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
+            <div class="alert alert-{{ message.tags }} alert-dismissible fade show py-2 px-3 fs-10 mb-2" role="alert">
                 {{ message }}
-                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                <button type="button" class="btn-close fs-11 p-2" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
             {% endfor %}
         </div>
     </div>
     {% endif %}
 
-    <!-- Phoenix-styled Kanban Board -->
-    <div class="kanban-container scrollbar" data-kanban-container="data-kanban-container">
-        
-        <!-- COLUMN 1: LEADS -->
-        <div class="kanban-column scrollbar">
-            <div class="kanban-column-header px-4 hover-actions-trigger">
-                <div class="d-flex align-items-center border-bottom border-3 py-3 border-primary">
-                    <h5 class="mb-0 kanban-column-title">Leads<span class="kanban-title-badge">{{ leads.count }}</span></h5>
-                </div>
-            </div>
-            <div class="kanban-items-container" data-sortable="data-sortable" data-status="lead">
-                {% for c in leads %}
-                    {% include 'core/partials/kanban_card.html' with customer=c badge_color='primary' %}
-                {% empty %}
-                    <div class="text-center py-5 text-muted fs-10">No active leads.</div>
-                {% endfor %}
-            </div>
-        </div>
-
-        <!-- COLUMN 2: PROSPECTS -->
-        <div class="kanban-column scrollbar">
-            <div class="kanban-column-header px-4 hover-actions-trigger">
-                <div class="d-flex align-items-center border-bottom border-3 py-3 border-warning">
-                    <h5 class="mb-0 kanban-column-title">Prospects<span class="kanban-title-badge">{{ prospects.count }}</span></h5>
-                </div>
-            </div>
-            <div class="kanban-items-container" data-sortable="data-sortable" data-status="prospect">
-                {% for c in prospects %}
-                    {% include 'core/partials/kanban_card.html' with customer=c badge_color='warning' %}
-                {% empty %}
-                    <div class="text-center py-5 text-muted fs-10">No active prospects.</div>
-                {% endfor %}
-            </div>
-        </div>
-
-        <!-- COLUMN 3: BUYERS -->
-        <div class="kanban-column scrollbar">
-            <div class="kanban-column-header px-4 hover-actions-trigger">
-                <div class="d-flex align-items-center border-bottom border-3 py-3 border-success">
-                    <h5 class="mb-0 kanban-column-title">Buyers<span class="kanban-title-badge">{{ active_customers.count }}</span></h5>
-                </div>
-            </div>
-            <div class="kanban-items-container" data-sortable="data-sortable" data-status="customer">
-                {% for c in active_customers %}
-                    {% include 'core/partials/kanban_card.html' with customer=c badge_color='success' %}
-                {% empty %}
-                    <div class="text-center py-5 text-muted fs-10">No active buyers.</div>
-                {% endfor %}
-            </div>
-        </div>
-
-        <!-- COLUMN 4: INACTIVE -->
-        <div class="kanban-column scrollbar">
-            <div class="kanban-column-header px-4 hover-actions-trigger">
-                <div class="d-flex align-items-center border-bottom border-3 py-3 border-secondary">
-                    <h5 class="mb-0 kanban-column-title">Inactive<span class="kanban-title-badge">{{ inactive.count }}</span></h5>
-                </div>
-            </div>
-            <div class="kanban-items-container" data-sortable="data-sortable" data-status="inactive">
-                {% for c in inactive %}
-                    {% include 'core/partials/kanban_card.html' with customer=c badge_color='secondary' %}
-                {% empty %}
-                    <div class="text-center py-5 text-muted fs-10">No inactive items.</div>
-                {% endfor %}
-            </div>
-        </div>
-
-        <!-- COLUMN 5: LOST -->
-        <div class="kanban-column scrollbar">
-            <div class="kanban-column-header px-4 hover-actions-trigger">
-                <div class="d-flex align-items-center border-bottom border-3 py-3 border-danger">
-                    <h5 class="mb-0 kanban-column-title">Lost Leads<span class="kanban-title-badge">{{ lost.count }}</span></h5>
-                </div>
-            </div>
-            <div class="kanban-items-container" data-sortable="data-sortable" data-status="lost">
-                {% for c in lost %}
-                    {% include 'core/partials/kanban_card.html' with customer=c badge_color='danger' %}
-                {% empty %}
-                    <div class="text-center py-5 text-muted fs-10">No lost items.</div>
-                {% endfor %}
-            </div>
-        </div>
-
+    <!-- Phoenix Kanban Columns Container -->
+    <div class="kanban-container scrollbar" id="kanban-container">
+        {% for col in columns %}
+            {% include 'core/partials/kanban_column.html' with col=col is_employee=is_employee %}
+        {% endfor %}
     </div>
 
     <!-- QUICK ADD LEAD MODAL -->
@@ -193,7 +216,7 @@
         <div class="modal-dialog modal-dialog-centered modal-lg">
             <div class="modal-content border-0 shadow-lg">
                 <div class="modal-header bg-primary py-3">
-                    <h5 class="modal-title text-white fw-bold" id="quickAddLeadModalLabel"><span class="fas fa-user-plus me-2"></span>Quick Add E-Commerce Lead</h5>
+                    <h5 class="modal-title text-white fw-bold" id="quickAddLeadModalLabel"><span class="fas fa-user-plus me-2"></span>Quick Add Lead</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <form method="POST" action="{% url 'lead_kanban' %}">
@@ -203,9 +226,6 @@
                             <div class="col-12 col-md-6">
                                 <label class="form-label fw-semibold text-body-highlight">First Name <span class="text-danger">*</span></label>
                                 {{ form.first_name }}
-                                {% if form.first_name.errors %}
-                                <div class="text-danger fs-10 mt-1">{{ form.first_name.errors.0 }}</div>
-                                {% endif %}
                             </div>
                             <div class="col-12 col-md-6">
                                 <label class="form-label fw-semibold text-body-highlight">Last Name</label>
@@ -214,9 +234,6 @@
                             <div class="col-12 col-md-6">
                                 <label class="form-label fw-semibold text-body-highlight">Phone Number <span class="text-danger">*</span></label>
                                 {{ form.phone }}
-                                {% if form.phone.errors %}
-                                <div class="text-danger fs-10 mt-1">{{ form.phone.errors.0 }}</div>
-                                {% endif %}
                             </div>
                             <div class="col-12 col-md-6">
                                 <label class="form-label fw-semibold text-body-highlight">Email Address</label>
@@ -258,57 +275,302 @@
     </div>
 </div>
 
+<!-- Floating Toast Notification System -->
+<div id="kanban-toast-container"></div>
+
 <script src="{% static 'vendors/sortablejs/Sortable.min.js' %}"></script>
 <script>
-    document.addEventListener("DOMContentLoaded", function() {
-        // Apply kanban-content class to wrapper content div for theme styling
-        var contentDiv = document.querySelector('.content');
-        if (contentDiv) {
-            contentDiv.classList.add('kanban-content');
+    (function() {
+        const CSRF_TOKEN = '{{ csrf_token }}';
+        const TRANSFER_URL = '{% url "kanban_transfer_card" %}';
+        const COLUMN_URL_BASE = '{% url "kanban_column_content" "STATUS_PLACEHOLDER" %}';
+
+        const STATUS_COLOR_MAP = {
+            'lead': 'primary',
+            'prospect': 'warning',
+            'customer': 'success',
+            'inactive': 'secondary',
+            'lost': 'danger'
+        };
+
+        const STATUS_TITLE_MAP = {
+            'lead': 'Lead',
+            'prospect': 'Prospect',
+            'customer': 'Buyer',
+            'inactive': 'Inactive',
+            'lost': 'Lost Lead'
+        };
+
+        // --- Toast Notification Helper ---
+        window.showKanbanToast = function(message, type = 'success') {
+            const container = document.getElementById('kanban-toast-container');
+            if (!container) return;
+            const toastId = 'toast-' + Date.now();
+            const iconClass = type === 'success' ? 'fa-check-circle text-success' : 'fa-exclamation-circle text-danger';
+            const borderClass = type === 'success' ? 'border-success' : 'border-danger';
+
+            const toastHtml = `
+                <div id="${toastId}" class="toast align-items-center bg-body-emphasis border ${borderClass} shadow-lg show mb-2" role="alert" aria-live="assertive" aria-atomic="true">
+                    <div class="d-flex align-items-center px-3 py-2">
+                        <span class="fas ${iconClass} fs-8 me-2"></span>
+                        <div class="toast-body fs-10 fw-semibold text-body-highlight py-0 px-1">
+                            ${message}
+                        </div>
+                        <button type="button" class="btn-close fs-11 ms-auto p-1" data-bs-dismiss="toast" aria-label="Close"></button>
+                    </div>
+                </div>
+            `;
+            container.insertAdjacentHTML('beforeend', toastHtml);
+            const toastEl = document.getElementById(toastId);
+            setTimeout(() => {
+                if (toastEl) {
+                    toastEl.classList.remove('show');
+                    setTimeout(() => toastEl.remove(), 300);
+                }
+            }, 3500);
+        };
+
+        // --- Update Card Badge Appearance ---
+        function updateCardBadge(cardEl, newStatus) {
+            const badgeEl = cardEl.querySelector('.kanban-card-status-badge');
+            const textEl = cardEl.querySelector('.kanban-card-status-text');
+            const dotEl = cardEl.querySelector('.kanban-card-status-badge .fa-circle');
+            const color = STATUS_COLOR_MAP[newStatus] || 'primary';
+            const title = STATUS_TITLE_MAP[newStatus] || newStatus;
+
+            if (badgeEl) {
+                badgeEl.className = `badge badge-phoenix fs-10 badge-phoenix-${color} px-2 kanban-card-status-badge`;
+            }
+            if (dotEl) {
+                dotEl.className = `fas fa-circle fs-11 me-1 text-${color}`;
+            }
+            if (textEl) {
+                textEl.textContent = title;
+            }
+            cardEl.setAttribute('data-status', newStatus);
         }
 
-        function initKanbanDrag() {
-            document.querySelectorAll('.kanban-items-container').forEach(function(el) {
-                new Sortable(el, {
-                    group: 'kanban-board',
-                    animation: 150,
-                    ghostClass: 'bg-primary-subtle',
+        // --- Update Column Counters ---
+        function adjustColumnCount(status, delta) {
+            const badge = document.getElementById('count-badge-' + status);
+            if (badge) {
+                let current = parseInt(badge.textContent.trim(), 10) || 0;
+                let nextVal = Math.max(0, current + delta);
+                badge.textContent = nextVal;
+            }
+        }
+
+        // --- Drag and Drop Initialization ---
+        let sortableInstances = [];
+
+        window.initKanbanSortables = function() {
+            // Destroy previous instances to avoid duplicate listeners
+            sortableInstances.forEach(inst => {
+                try { inst.destroy(); } catch (e) {}
+            });
+            sortableInstances = [];
+
+            document.querySelectorAll('.kanban-items-container').forEach(function(containerEl) {
+                const sortable = new Sortable(containerEl, {
+                    group: 'lead-kanban-board',
+                    animation: 180,
+                    ghostClass: 'kanban-ghost-card',
+                    dragClass: 'kanban-drag-card',
                     draggable: '.sortable-item-wrapper',
+                    handle: '.kanban-handle, .sortable-item',
+                    filter: 'a, button, input, select, textarea, .dropdown-menu, .btn',
+                    preventOnFilter: false,
+                    fallbackTolerance: 3,
+
                     onEnd: function(evt) {
-                        var itemEl = evt.item;
-                        var toEl = evt.to;
-                        var fromEl = evt.from;
-                        
-                        var customerId = itemEl.getAttribute('data-id');
-                        var newStatus = toEl.getAttribute('data-status');
-                        
-                        if (fromEl !== toEl) {
-                            var isEmployee = false;
-                            var statusUrl = "{% url 'update_customer_status' 0 %}".replace('0', customerId);
-                            var postUrl = statusUrl + '?board=true&status=' + newStatus + (isEmployee ? '&employee=true' : '');
-                            
-                            htmx.ajax('POST', postUrl, {
-                                headers: {'X-CSRFToken': '{{ csrf_token }}'},
-                                target: '#kanban-board-wrapper',
-                                select: '#kanban-board-wrapper',
-                                swap: 'outerHTML'
-                            }).then(() => {
-                                // Re-initialize dragging after HTMX swap
-                                initKanbanDrag();
-                            });
-                        }
+                        const itemEl = evt.item;
+                        const toContainer = evt.to;
+                        const fromContainer = evt.from;
+
+                        if (fromContainer === toContainer) return;
+
+                        const customerId = itemEl.getAttribute('data-id');
+                        const oldStatus = fromContainer.getAttribute('data-status');
+                        const newStatus = toContainer.getAttribute('data-status');
+
+                        // Optimistically update counts and card badge
+                        adjustColumnCount(oldStatus, -1);
+                        adjustColumnCount(newStatus, +1);
+                        updateCardBadge(itemEl, newStatus);
+
+                        // Remove empty state from target container if present
+                        const targetEmpty = toContainer.querySelector('.kanban-empty-state');
+                        if (targetEmpty) targetEmpty.remove();
+
+                        // Asynchronous Backend Sync
+                        fetch(TRANSFER_URL, {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/x-www-form-urlencoded',
+                                'X-CSRFToken': CSRF_TOKEN
+                            },
+                            body: new URLSearchParams({
+                                'customer_id': customerId,
+                                'new_status': newStatus
+                            })
+                        })
+                        .then(resp => resp.json())
+                        .then(data => {
+                            if (data.status === 'success') {
+                                window.showKanbanToast(`Moved to ${data.new_status_display}`, 'success');
+                            } else {
+                                // Revert on backend error
+                                fromContainer.appendChild(itemEl);
+                                adjustColumnCount(newStatus, -1);
+                                adjustColumnCount(oldStatus, +1);
+                                updateCardBadge(itemEl, oldStatus);
+                                window.showKanbanToast(data.message || 'Transfer failed', 'error');
+                            }
+                        })
+                        .catch(err => {
+                            // Revert on network error
+                            fromContainer.appendChild(itemEl);
+                            adjustColumnCount(newStatus, -1);
+                            adjustColumnCount(oldStatus, +1);
+                            updateCardBadge(itemEl, oldStatus);
+                            window.showKanbanToast('Network error transferring card', 'error');
+                        });
                     }
                 });
+                sortableInstances.push(sortable);
             });
-        }
-        initKanbanDrag();
-        
-        // Listen to HTMX afterSwap to rebind Sortable if needed
-        document.body.addEventListener('htmx:afterSwap', function(evt) {
-            if (evt.detail.target.id === 'kanban-board-wrapper') {
-                initKanbanDrag();
+        };
+
+        // --- Card Dropdown Menu Quick Transfer (No Reload) ---
+        window.transferCardDirect = function(customerId, targetStatus) {
+            const cardEl = document.getElementById('kanban-card-' + customerId);
+            const targetContainer = document.getElementById('cards-container-' + targetStatus);
+
+            if (!cardEl || !targetContainer) return;
+
+            const oldStatus = cardEl.getAttribute('data-status');
+            if (oldStatus === targetStatus) return;
+
+            // Remove empty state in target container
+            const emptyState = targetContainer.querySelector('.kanban-empty-state');
+            if (emptyState) emptyState.remove();
+
+            // Move DOM card to top of target column
+            targetContainer.prepend(cardEl);
+
+            // Optimistically update counters & card badge
+            adjustColumnCount(oldStatus, -1);
+            adjustColumnCount(targetStatus, +1);
+            updateCardBadge(cardEl, targetStatus);
+
+            // Send AJAX transfer request
+            fetch(TRANSFER_URL, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-CSRFToken': CSRF_TOKEN
+                },
+                body: new URLSearchParams({
+                    'customer_id': customerId,
+                    'new_status': targetStatus
+                })
+            })
+            .then(resp => resp.json())
+            .then(data => {
+                if (data.status === 'success') {
+                    window.showKanbanToast(`Transferred to ${data.new_status_display}`, 'success');
+                } else {
+                    window.showKanbanToast(data.message || 'Transfer error', 'error');
+                }
+            })
+            .catch(() => {
+                window.showKanbanToast('Network error transferring card', 'error');
+            });
+        };
+
+        // --- Column Pagination (In-place Page Change) ---
+        window.changeColumnPage = function(status, pageNum) {
+            const colEl = document.getElementById('kanban-column-' + status);
+            const currentParams = new URLSearchParams(window.location.search);
+            currentParams.set('page', pageNum);
+
+            if (colEl) colEl.classList.add('kanban-column-loading');
+
+            const fetchUrl = COLUMN_URL_BASE.replace('STATUS_PLACEHOLDER', status) + '?' + currentParams.toString();
+
+            fetch(fetchUrl, {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            })
+            .then(resp => resp.text())
+            .then(html => {
+                const bodyWrapper = document.getElementById('column-body-' + status);
+                if (bodyWrapper) {
+                    bodyWrapper.outerHTML = html;
+                }
+                if (colEl) colEl.classList.remove('kanban-column-loading');
+                window.initKanbanSortables();
+            })
+            .catch(() => {
+                if (colEl) colEl.classList.remove('kanban-column-loading');
+                window.showKanbanToast('Error loading column page', 'error');
+            });
+        };
+
+        // --- Column "Load More" Append ---
+        window.loadMoreColumnCards = function(status, nextPageNum) {
+            const btn = document.getElementById('btn-load-more-' + status);
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status"></span>Loading...';
             }
+
+            const currentParams = new URLSearchParams(window.location.search);
+            currentParams.set('page', nextPageNum);
+            currentParams.set('append', 'true');
+
+            const fetchUrl = COLUMN_URL_BASE.replace('STATUS_PLACEHOLDER', status) + '?' + currentParams.toString();
+
+            fetch(fetchUrl, {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            })
+            .then(resp => resp.text())
+            .then(cardsHtml => {
+                const container = document.getElementById('cards-container-' + status);
+                if (container) {
+                    container.insertAdjacentHTML('beforeend', cardsHtml);
+                }
+
+                // Now refresh the column footer to update range & next page button
+                const footerParams = new URLSearchParams(window.location.search);
+                footerParams.set('page', nextPageNum);
+                const colRefreshUrl = COLUMN_URL_BASE.replace('STATUS_PLACEHOLDER', status) + '?' + footerParams.toString();
+
+                fetch(colRefreshUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                .then(r => r.text())
+                .then(fullColHtml => {
+                    const tempDiv = document.createElement('div');
+                    tempDiv.innerHTML = fullColHtml;
+                    const newFooter = tempDiv.querySelector('.kanban-column-footer');
+                    const currentFooter = document.getElementById('column-footer-' + status);
+                    if (newFooter && currentFooter) {
+                        currentFooter.outerHTML = newFooter.outerHTML;
+                    }
+                    window.initKanbanSortables();
+                });
+            })
+            .catch(() => {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = '<span class="fas fa-plus me-1"></span>Load More';
+                }
+                window.showKanbanToast('Error loading more cards', 'error');
+            });
+        };
+
+        // Initial setup on DOM ready
+        document.addEventListener('DOMContentLoaded', function() {
+            window.initKanbanSortables();
         });
-    });
+    })();
 </script>
 {% endblock %}

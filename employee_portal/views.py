@@ -1801,7 +1801,10 @@ def apply_leave(request):
 @login_required
 @employee_required
 def lead_kanban(request):
-    """Enables employees to view and manage their assigned leads in a Kanban column layout."""
+    """Enables employees to view and manage their assigned leads in an optimized, paginated Kanban layout."""
+    from core.forms import CustomerModalForm
+    from core.services.kanban_service import get_kanban_board_data
+
     if request.method == 'POST':
         form = CustomerModalForm(request.POST)
         if form.is_valid():
@@ -1815,28 +1818,85 @@ def lead_kanban(request):
             messages.error(request, "Failed to create lead. Please check the form errors.")
     else:
         form = CustomerModalForm()
-        
-    # Gather only customers assigned to this employee
-    customers = Customer.objects.filter(assigned_to=request.user).select_related('assigned_to')
-    
-    # Filter customers by column
-    leads = customers.filter(status='lead')
-    prospects = customers.filter(status='prospect')
-    active_customers = customers.filter(status='customer')
-    inactive = customers.filter(status='inactive')
-    lost = customers.filter(status='lost')
-    
+
+    board_data = get_kanban_board_data(request.user, is_admin=False, request_get=request.GET)
+    board_data['form'] = form
+
+    return render(request, 'employee_portal/lead_kanban.html', board_data)
+
+
+@login_required
+@employee_required
+def kanban_column_content(request, status):
+    """AJAX endpoint: Returns paginated cards for a single employee Kanban column."""
+    from core.services.kanban_service import (
+        get_kanban_base_queryset, get_kanban_column_page,
+        KANBAN_COLUMNS_CONFIG, STATUS_COLOR_MAP
+    )
+
+    col_config = next((c for c in KANBAN_COLUMNS_CONFIG if c['status'] == status), None)
+    if not col_config:
+        return HttpResponse("Column not found", status=404)
+
+    filters = {
+        'q': request.GET.get('q', ''),
+        'lead_source': request.GET.get('lead_source', ''),
+    }
+    base_qs = get_kanban_base_queryset(request.user, is_admin=False, filters=filters)
+    page_num = request.GET.get('page', 1)
+
+    page_obj, paginator, total_count = get_kanban_column_page(base_qs, status, page_number=page_num)
+
+    col_data = {
+        'status': status,
+        'title': col_config['title'],
+        'badge_color': col_config['badge_color'],
+        'border_color': col_config['border_color'],
+        'icon': col_config['icon'],
+        'page_param': col_config['page_param'],
+        'page_obj': page_obj,
+        'paginator': paginator,
+        'total_count': total_count,
+    }
+
     context = {
-        'leads': leads,
-        'prospects': prospects,
-        'active_customers': active_customers,
-        'inactive': inactive,
-        'lost': lost,
-        'form': form,
+        'col': col_data,
+        'page_obj': page_obj,
+        'badge_color': col_config['badge_color'],
         'is_employee': True,
     }
-    
-    return render(request, 'employee_portal/lead_kanban.html', context)
+
+    if request.GET.get('append') == 'true' or request.GET.get('format') == 'cards':
+        return render(request, 'core/partials/kanban_cards_batch.html', context)
+
+    return render(request, 'core/partials/kanban_column_body.html', context)
+
+
+@login_required
+@employee_required
+def kanban_transfer_card(request):
+    """AJAX endpoint: Transfers card between stages for employee with ownership validation."""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'POST method required.'}, status=405)
+
+    import json
+    customer_id = request.POST.get('customer_id')
+    new_status = request.POST.get('new_status')
+
+    if not customer_id and request.body:
+        try:
+            body_data = json.loads(request.body.decode('utf-8'))
+            customer_id = body_data.get('customer_id')
+            new_status = body_data.get('new_status')
+        except Exception:
+            pass
+
+    if not customer_id or not new_status:
+        return JsonResponse({'status': 'error', 'message': 'Missing customer_id or new_status.'}, status=400)
+
+    from core.services.kanban_service import transfer_lead_stage
+    res = transfer_lead_stage(customer_id, new_status, request.user, is_admin=False)
+    return JsonResponse(res)
 
 
 # ==============================================================================

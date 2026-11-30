@@ -1,0 +1,65 @@
+<div class="kanban-column-body-wrapper d-flex flex-column h-100 min-h-0" id="column-body-{{ col.status }}">
+    <!-- Scrollable Cards Container -->
+    <div class="kanban-items-container scrollbar flex-grow-1" 
+         data-sortable="data-sortable" 
+         data-status="{{ col.status }}" 
+         id="cards-container-{{ col.status }}">
+        {% for c in col.page_obj %}
+            {% include 'core/partials/kanban_card.html' with customer=c badge_color=col.badge_color is_employee=is_employee %}
+        {% empty %}
+            <div class="kanban-empty-state text-center py-5">
+                <span class="fas fa-inbox text-body-quaternary fs-3 mb-2 d-block"></span>
+                <span class="text-body-tertiary fs-10 fw-semibold">No leads in this stage</span>
+            </div>
+        {% endfor %}
+    </div>
+
+    <!-- Paginator Footer for this column -->
+    <div class="kanban-column-footer px-3 py-2 border-top border-translucent bg-body-tertiary flex-shrink-0" id="column-footer-{{ col.status }}">
+        <!-- Load More button if more pages exist -->
+        {% if col.page_obj.has_next %}
+        <div class="mb-2 text-center">
+            <button type="button" 
+                    class="btn btn-phoenix-default btn-sm w-100 py-1 fs-11 text-primary fw-bold shadow-none" 
+                    id="btn-load-more-{{ col.status }}"
+                    onclick="window.loadMoreColumnCards('{{ col.status }}', {{ col.page_obj.next_page_number }})">
+                <span class="fas fa-plus me-1"></span>Load More (+{{ col.total_count|add:"-12"|default:0 }} remaining)
+            </button>
+        </div>
+        {% endif %}
+
+        <!-- Range indicator and Page navigation -->
+        <div class="d-flex align-items-center justify-content-between">
+            <small class="text-body-tertiary fs-11">
+                {% if col.total_count > 0 %}
+                <span class="fw-bold text-body-highlight">{{ col.page_obj.start_index }}-{{ col.page_obj.end_index }}</span> of <span class="fw-bold text-body-highlight">{{ col.total_count }}</span>
+                {% else %}
+                <span class="text-body-quaternary">0 leads</span>
+                {% endif %}
+            </small>
+
+            <!-- Page Switcher -->
+            {% if col.paginator.num_pages > 1 %}
+            <div class="btn-group btn-group-sm">
+                <button type="button" 
+                        class="btn btn-phoenix-default btn-sm px-2 py-0 border-0" 
+                        {% if not col.page_obj.has_previous %}disabled{% endif %} 
+                        onclick="window.changeColumnPage('{{ col.status }}', {% if col.page_obj.has_previous %}{{ col.page_obj.previous_page_number }}{% else %}1{% endif %})"
+                        title="Previous page">
+                    <span class="fas fa-chevron-left fs-11"></span>
+                </button>
+                <span class="btn btn-phoenix-default btn-sm px-2 py-0 border-0 disabled text-body fw-bold fs-11 bg-transparent">
+                    {{ col.page_obj.number }}/{{ col.paginator.num_pages }}
+                </span>
+                <button type="button" 
+                        class="btn btn-phoenix-default btn-sm px-2 py-0 border-0" 
+                        {% if not col.page_obj.has_next %}disabled{% endif %} 
+                        onclick="window.changeColumnPage('{{ col.status }}', {% if col.page_obj.has_next %}{{ col.page_obj.next_page_number }}{% else %}{{ col.page_obj.number }}{% endif %})"
+                        title="Next page">
+                    <span class="fas fa-chevron-right fs-11"></span>
+                </button>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>

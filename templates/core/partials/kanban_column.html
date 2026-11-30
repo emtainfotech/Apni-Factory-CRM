@@ -1,0 +1,19 @@
+<div class="kanban-column scrollbar" id="kanban-column-{{ col.status }}" data-status="{{ col.status }}">
+    <!-- Column Header -->
+    <div class="kanban-column-header px-3 py-3 border-bottom border-3 border-{{ col.border_color }} bg-body flex-shrink-0">
+        <div class="d-flex align-items-center justify-content-between">
+            <div class="d-flex align-items-center">
+                <span class="{{ col.icon }} text-{{ col.badge_color }} me-2 fs-9"></span>
+                <h5 class="mb-0 fw-bold fs-9 text-body-highlight">{{ col.title }}</h5>
+            </div>
+            <div class="d-flex align-items-center gap-1">
+                <span class="badge badge-phoenix badge-phoenix-{{ col.badge_color }} fs-10 px-2 fw-bold" id="count-badge-{{ col.status }}">
+                    {{ col.total_count }}
+                </span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Column Body (Cards + Paginator) -->
+    {% include 'core/partials/kanban_column_body.html' with col=col is_employee=is_employee %}
+</div>

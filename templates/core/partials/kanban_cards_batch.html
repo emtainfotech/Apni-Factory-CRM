@@ -1,0 +1,10 @@
+{% for c in page_obj %}
+    {% include 'core/partials/kanban_card.html' with customer=c badge_color=badge_color is_employee=is_employee %}
+{% empty %}
+    {% if page_obj.number == 1 %}
+    <div class="kanban-empty-state text-center py-5">
+        <span class="fas fa-inbox text-body-quaternary fs-3 mb-2 d-block"></span>
+        <span class="text-body-tertiary fs-10 fw-semibold">No leads in this stage</span>
+    </div>
+    {% endif %}
+{% endfor %}
