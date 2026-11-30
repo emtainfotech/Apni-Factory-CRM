@@ -1,4 +1,5 @@
 from django.urls import path
+from core.views import processed_product_images_api
 from .views import (
     category_list_view,
     brand_list_view,
@@ -17,4 +18,5 @@ urlpatterns = [
     path('products/<slug:slug>/', product_detail_view, name='api_product_detail'),
     path('search-suggest/', search_suggest_view, name='api_search_suggest'),
     path('quotes/', quote_create_view, name='api_quotes'),
+    path('processed-images/', processed_product_images_api, name='api_processed_product_images'),
 ]

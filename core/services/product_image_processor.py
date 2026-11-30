@@ -256,13 +256,24 @@ def process_product_image(product_id, force=False):
         os.makedirs(os.path.dirname(crm_file), exist_ok=True)
         out.save(crm_file, format='PNG', optimize=True)
 
-        # Also save to Website media/product if folder exists
-        try:
-            if os.path.exists(os.path.dirname(os.path.dirname(website_file))):
-                os.makedirs(os.path.dirname(website_file), exist_ok=True)
-                out.save(website_file, format='PNG', optimize=True)
-        except Exception:
-            pass
+        # Also save to Website media/product across all possible server paths
+        candidate_website_dirs = [
+            os.path.dirname(website_file),
+            os.path.abspath(os.path.join(settings.BASE_DIR, '..', 'apnifactory.co.in', 'public_html', 'media', 'product')),
+            os.path.abspath(os.path.join(settings.BASE_DIR, '..', 'apnifactory.co.in', 'media', 'product')),
+            os.path.abspath(os.path.join(settings.BASE_DIR, '..', 'public_html', 'media', 'product')),
+            '/home/u794520423/domains/apnifactory.co.in/public_html/media/product',
+            '/home/u794520423/domains/apnifactory.co.in/media/product',
+            '/var/www/apnifactory/media/product',
+        ]
+        for wdir in candidate_website_dirs:
+            try:
+                if os.path.exists(wdir) or os.path.exists(os.path.dirname(wdir)):
+                    os.makedirs(wdir, exist_ok=True)
+                    w_target = os.path.join(wdir, clean_name)
+                    out.save(w_target, format='PNG', optimize=True)
+            except Exception:
+                pass
 
         return {
             'status': 'success',

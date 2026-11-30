@@ -7852,3 +7852,26 @@ def process_single_product_image(request, product_id):
     result = process_product_image(product_id, force=force)
     return JsonResponse(result)
 
+
+def processed_product_images_api(request):
+    """
+    Returns JSON list of all available processed transparent product PNGs.
+    Used by Website to instantly detect and display AI processed product images.
+    """
+    import os
+    from django.conf import settings
+    product_dir = os.path.join(settings.MEDIA_ROOT, 'product')
+    available = []
+    if os.path.exists(product_dir):
+        try:
+            for f in os.listdir(product_dir):
+                if f.lower().endswith('.png'):
+                    fp = os.path.join(product_dir, f)
+                    if os.path.isfile(fp) and os.path.getsize(fp) > 2000:
+                        available.append(f)
+        except Exception:
+            pass
+    resp = JsonResponse({'status': 'success', 'count': len(available), 'images': available})
+    resp['Access-Control-Allow-Origin'] = '*'
+    return resp
+

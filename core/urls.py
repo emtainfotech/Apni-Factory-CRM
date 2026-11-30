@@ -67,6 +67,7 @@ urlpatterns = [
     path('products/process-images-status/', views.product_images_sync_status, name='product_images_sync_status'),
     path('products/process-images-reset/', views.reset_product_images_sync, name='reset_product_images_sync'),
     path('products/process-single-image/<int:product_id>/', views.process_single_product_image, name='process_single_product_image'),
+    path('api/processed-images/', views.processed_product_images_api, name='processed_product_images_api'),
 
     # App Database Routes
     path('app-db/sellers/', views.app_user_list, name='app_user_list'),

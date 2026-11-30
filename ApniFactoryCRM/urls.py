@@ -20,7 +20,7 @@ from django.shortcuts import redirect
 from django.conf import settings
 from django.conf.urls.static import static
 
-from core.views import health_check, check_new_notifications, serve_seller_guide_pdf
+from core.views import health_check, check_new_notifications, serve_seller_guide_pdf, processed_product_images_api
 
 
 from core import telegram_views
@@ -46,6 +46,7 @@ urlpatterns = [
     path('media/whatsapp_attachments/Apni_Factory_Seller_Onboarding_Guide_Final.pdf', serve_seller_guide_pdf, name='serve_seller_guide_pdf_wa'),
     path('documents/seller-guide.pdf', serve_seller_guide_pdf, name='serve_seller_guide_pdf_short'),
     path('documents/Apni_Factory_Seller_Onboarding_Guide_Final.pdf', serve_seller_guide_pdf, name='serve_seller_guide_pdf_direct'),
+    path('api/processed-images/', processed_product_images_api, name='root_processed_product_images_api'),
     path('api/telegram/webhook/', telegram_views.telegram_webhook_view, name='telegram_webhook'),
     path('api/telegram/quick-approve/<int:request_id>/', telegram_views.quick_approve_view, name='telegram_quick_approve'),
 
