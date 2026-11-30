@@ -128,11 +128,16 @@
                     </div>
                 </div>
             </div>
-            <div class="modal-footer border-top-0 pt-0 pb-4 px-4">
-                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button>
-                <button type="button" class="btn btn-primary px-4" id="btnStartBatchSync">
-                    <i class="fas fa-play me-2"></i>Start Image Processing
+            <div class="modal-footer border-top-0 pt-0 pb-4 px-4 d-flex justify-content-between align-items-center">
+                <button type="button" class="btn btn-outline-danger btn-sm" id="btnResetSyncLock" title="Clear any stuck processing lock">
+                    <i class="fas fa-unlock me-1"></i>Reset Lock
                 </button>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button>
+                    <button type="button" class="btn btn-primary px-4" id="btnStartBatchSync">
+                        <i class="fas fa-play me-2"></i>Start Image Processing
+                    </button>
+                </div>
             </div>
         </div>
     </div>
@@ -205,10 +210,40 @@
             .catch(() => {});
     }
 
+    document.getElementById('btnResetSyncLock')?.addEventListener('click', function() {
+        if (!confirm('Reset the background processing lock?')) return;
+        const btn = this;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Resetting...';
+
+        fetch('{% url "reset_product_images_sync" %}', {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': getCookie('csrftoken')
+            }
+        })
+        .then(r => r.json())
+        .then(data => {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-unlock me-1"></i>Reset Lock';
+            alert(data.message || 'Lock reset successfully.');
+            checkSyncStatus();
+        })
+        .catch(err => {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-unlock me-1"></i>Reset Lock';
+            alert('Reset failed: ' + err);
+        });
+    });
+
     document.getElementById('btnStartBatchSync')?.addEventListener('click', function() {
         const onlyMissing = document.getElementById('checkOnlyMissing').checked;
+        const isRunAgain = this.innerText.includes('Run Again');
         const formData = new FormData();
         formData.append('only_missing', onlyMissing ? 'true' : 'false');
+        if (isRunAgain) {
+            formData.append('force_restart', 'true');
+        }
 
         const btn = this;
         btn.disabled = true;

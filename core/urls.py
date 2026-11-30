@@ -65,6 +65,7 @@ urlpatterns = [
     path('products/', views.product_list, name='product_list'),
     path('products/process-images-start/', views.trigger_product_images_sync, name='trigger_product_images_sync'),
     path('products/process-images-status/', views.product_images_sync_status, name='product_images_sync_status'),
+    path('products/process-images-reset/', views.reset_product_images_sync, name='reset_product_images_sync'),
     path('products/process-single-image/<int:product_id>/', views.process_single_product_image, name='process_single_product_image'),
 
     # App Database Routes

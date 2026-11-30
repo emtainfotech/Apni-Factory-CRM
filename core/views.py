@@ -7814,11 +7814,23 @@ def trigger_product_images_sync(request):
         return JsonResponse({'status': 'error', 'message': 'Method not allowed'}, status=405)
     
     only_missing = request.POST.get('only_missing', 'true').lower() in ['true', '1', 'yes']
+    force_restart = request.POST.get('force_restart', 'false').lower() in ['true', '1', 'yes']
     from .services.product_image_processor import start_batch_processing
-    ok, msg = start_batch_processing(only_missing=only_missing)
+    ok, msg = start_batch_processing(only_missing=only_missing, force_restart=force_restart)
     if ok:
         return JsonResponse({'status': 'success', 'message': msg})
     return JsonResponse({'status': 'error', 'message': msg}, status=400)
+
+
+@login_required
+@user_passes_test(is_admin)
+def reset_product_images_sync(request):
+    """Forces the batch processing lock to reset."""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Method not allowed'}, status=405)
+    from .services.product_image_processor import reset_sync_status
+    reset_sync_status()
+    return JsonResponse({'status': 'success', 'message': 'Image processing lock reset successfully'})
 
 
 @login_required
