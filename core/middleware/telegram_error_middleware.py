@@ -1,14 +1,19 @@
-import traceback
+import hashlib
 import logging
+import traceback
+from django.core.cache import cache
 from django.utils.deprecation import MiddlewareMixin
 from core.services import telegram_service
 
 logger = logging.getLogger(__name__)
 
+_IGNORE_404_PREFIXES = ('/static/', '/media/', '/favicon.ico', '/apple-touch-icon')
+
+
 class TelegramErrorMiddleware(MiddlewareMixin):
     """
-    Middleware that captures unhandled exceptions (500s) and automatically dispatches
-    a formatted real-time alert to the configured Telegram chat/channel.
+    Middleware that captures unhandled exceptions (500s) and 404 responses,
+    dispatching rate-limited alerts to the configured Telegram chat/channel.
     """
 
     def get_client_ip(self, request):
@@ -17,19 +22,23 @@ class TelegramErrorMiddleware(MiddlewareMixin):
             return x_forwarded_for.split(',')[0].strip()
         return request.META.get('REMOTE_ADDR', 'Unknown')
 
+    def _get_user_str(self, request):
+        if hasattr(request, 'user') and request.user.is_authenticated:
+            return f"{request.user.username} (ID: {request.user.id}, Role: {getattr(request.user, 'role', 'user')})"
+        return "Anonymous"
+
     def process_exception(self, request, exception):
         try:
-            # Ignore standard 404 Http404 or common non-500 redirects
+            # 404s are captured cleanly in process_response so unmatched URLs and Http404 are handled once
             from django.http import Http404
             if isinstance(exception, Http404):
                 return None
 
-            user_str = "Anonymous"
-            if hasattr(request, 'user') and request.user.is_authenticated:
-                user_str = f"{request.user.username} (ID: {request.user.id}, Role: {getattr(request.user, 'role', 'user')})"
-
-            tb_str = traceback.format_exc()
-            ip_addr = self.get_client_ip(request)
+            dedup_raw = f"{type(exception).__name__}:{request.path}"
+            dedup_key = f"crm_tg_500_cd:{hashlib.md5(dedup_raw.encode('utf-8')).hexdigest()}"
+            if cache.get(dedup_key):
+                return None
+            cache.set(dedup_key, True, 300)
 
             telegram_service.send_system_error_alert(
                 service_name="ApniFactory CRM",
@@ -37,12 +46,47 @@ class TelegramErrorMiddleware(MiddlewareMixin):
                 error_msg=str(exception),
                 path=request.get_full_path(),
                 method=request.method,
-                traceback_text=tb_str,
-                user_info=user_str,
-                ip_address=ip_addr
+                traceback_text=traceback.format_exc(),
+                user_info=self._get_user_str(request),
+                ip_address=self.get_client_ip(request),
             )
         except Exception as e:
-            logger.exception(f"TelegramErrorMiddleware failed to dispatch alert: {e}")
+            logger.exception(f"TelegramErrorMiddleware failed to dispatch 500 alert: {e}")
 
-        # Let Django continue standard error processing
         return None
+
+    def process_response(self, request, response):
+        try:
+            if getattr(response, 'status_code', None) == 404:
+                path = getattr(request, 'path', '') or ''
+                if path.startswith(_IGNORE_404_PREFIXES):
+                    return response
+
+                ip_addr = self.get_client_ip(request)
+                full_path = request.get_full_path()
+                dedup_raw = f"404:{request.method}:{path}:{ip_addr}"
+                dedup_key = f"crm_tg_404_cd:{hashlib.md5(dedup_raw.encode('utf-8')).hexdigest()}"
+                if cache.get(dedup_key):
+                    return response
+
+                burst_key = "crm_tg_404_burst_v1"
+                burst_count = cache.get(burst_key, 0)
+                if burst_count >= 10:
+                    return response
+
+                cache.set(dedup_key, True, 600)
+                cache.set(burst_key, burst_count + 1, 300)
+
+                telegram_service.send_404_error_alert(
+                    service_name="ApniFactory CRM",
+                    path=full_path,
+                    method=request.method,
+                    user_info=self._get_user_str(request),
+                    ip_address=ip_addr,
+                    user_agent=request.META.get('HTTP_USER_AGENT', ''),
+                    referer=request.META.get('HTTP_REFERER', ''),
+                )
+        except Exception as e:
+            logger.warning(f"TelegramErrorMiddleware failed to dispatch 404 alert: {e}")
+
+        return response

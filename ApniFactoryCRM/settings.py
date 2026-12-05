@@ -107,6 +107,22 @@ DATABASES = {
         'PASSWORD': 'U794520423_apnifactory',
         'HOST': 'srv1415.hstgr.io',     # The Hostname from Hostinger Remote MySQL
         'PORT': '3306',
+        'CONN_MAX_AGE': 600,
+        'CONN_HEALTH_CHECKS': True,
+        'OPTIONS': {
+            'connect_timeout': 5,
+        },
+    }
+}
+
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
+        'LOCATION': BASE_DIR / '.django_cache',
+        'TIMEOUT': 300,
+        'OPTIONS': {
+            'MAX_ENTRIES': 5000,
+        },
     }
 }
 
@@ -207,6 +223,12 @@ REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'rest_framework.authentication.TokenAuthentication',
     ],
+    'DEFAULT_THROTTLE_CLASSES': [
+        'api.throttling.CatalogAnonRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'catalog_anon': '45/minute',
+    },
 }
 
 # settings.py

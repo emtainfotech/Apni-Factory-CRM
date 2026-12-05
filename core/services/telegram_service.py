@@ -133,6 +133,30 @@ def send_system_error_alert(service_name, error_type, error_msg, path=None, meth
     return send_message('\n'.join(msg_lines), sync=False)
 
 
+def send_404_error_alert(service_name, path=None, method='GET', user_info=None, ip_address=None, user_agent=None, referer=None):
+    """Sends a formatted 404 Not Found alert (called with rate-limiting from middleware)."""
+    now_str = timezone.localtime().strftime('%d %b %Y, %I:%M:%S %p')
+    safe_service = html.escape(str(service_name))
+    safe_path = html.escape(str(path or 'N/A')[:300])
+    safe_method = html.escape(str(method or 'GET'))
+    safe_user = html.escape(str(user_info or 'Anonymous'))
+    safe_ip = html.escape(str(ip_address or 'Unknown'))
+
+    msg_lines = [
+        f"🔍 <b>[{safe_service}] 404 NOT FOUND ALERT</b>",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        f"⏰ <b>Time:</b> <code>{now_str}</code>",
+        f"🌐 <b>Endpoint:</b> <code>{safe_method} {safe_path}</code>",
+        f"👤 <b>User:</b> <code>{safe_user}</code> | <b>IP:</b> <code>{safe_ip}</code>",
+    ]
+    if referer:
+        msg_lines.append(f"🧭 <b>Referer:</b> <code>{html.escape(str(referer)[:200])}</code>")
+    if user_agent:
+        msg_lines.append(f"🤖 <b>User-Agent:</b> <code>{html.escape(str(user_agent)[:180])}</code>")
+    msg_lines.append("━━━━━━━━━━━━━━━━━━━━━━\n⚠️ <i>Rate-limited alert: check broken links or suspicious scanning.</i>")
+    return send_message('\n'.join(msg_lines), sync=False)
+
+
 def send_employee_login_approval_alert(login_request):
     """
     Sends an urgent Employee Login Approval Alert with both Instant Callback buttons

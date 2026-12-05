@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en-US" dir="ltr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>500 - Server Error | ApniFactory CRM</title>
+    <link rel="shortcut icon" type="image/x-icon" href="/static/assets/img/favicons/favicon.ico">
+    <link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Nunito Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: #f5f7fa;
+            color: #1e293b;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+        }
+        .error-card {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 16px;
+            max-width: 520px;
+            width: 100%;
+            padding: 40px 32px;
+            text-align: center;
+            box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
+        }
+        .error-code {
+            font-size: 72px;
+            font-weight: 800;
+            line-height: 1;
+            color: #c8102e;
+            margin-bottom: 12px;
+        }
+        .error-title { font-size: 22px; font-weight: 700; margin-bottom: 10px; color: #0f172a; }
+        .error-desc { font-size: 14px; color: #64748b; line-height: 1.6; margin-bottom: 24px; }
+        .btn {
+            display: inline-block;
+            padding: 10px 20px;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 700;
+            text-decoration: none;
+            background: #c8102e;
+            color: #ffffff;
+        }
+    </style>
+</head>
+<body>
+    <div class="error-card">
+        <div class="error-code">500</div>
+        <h1 class="error-title">Temporary Server Issue</h1>
+        <p class="error-desc">
+            Something went wrong while processing this request. Our team has been notified automatically.
+        </p>
+        <a href="/" class="btn">Return to Dashboard</a>
+    </div>
+</body>
+</html>

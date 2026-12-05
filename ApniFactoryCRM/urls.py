@@ -75,3 +75,6 @@ urlpatterns += [
     re_path(r'^media/(?P<path>.*)$', serve, {'document_root': settings.MEDIA_ROOT}),
 ]
 
+handler404 = 'core.error_views.custom_404'
+handler500 = 'core.error_views.custom_500'
+
