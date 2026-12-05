@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 import os
+import tempfile
 from pathlib import Path
 from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -115,16 +116,33 @@ DATABASES = {
     }
 }
 
-CACHES = {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
-        'LOCATION': BASE_DIR / '.django_cache',
-        'TIMEOUT': 300,
-        'OPTIONS': {
-            'MAX_ENTRIES': 5000,
-        },
-    }
-}
+def _build_cache_config():
+    uid = getattr(os, 'getuid', lambda: 0)()
+    cache_dir = Path(tempfile.gettempdir()) / f'apnifactory_crm_cache_uid{uid}'
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        probe = cache_dir / '.probe'
+        probe.write_text('ok')
+        probe.unlink(missing_ok=True)
+        return {
+            'default': {
+                'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
+                'LOCATION': str(cache_dir),
+                'TIMEOUT': 300,
+                'OPTIONS': {
+                    'MAX_ENTRIES': 5000,
+                },
+            }
+        }
+    except Exception:
+        return {
+            'default': {
+                'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+                'LOCATION': 'crm-fallback-cache',
+            }
+        }
+
+CACHES = _build_cache_config()
 
 
 # Password validation
