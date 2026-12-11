@@ -105,7 +105,7 @@ DATABASES = {
         'ENGINE': 'django.db.backends.mysql', # Assuming Hostinger uses MySQL/MariaDB
         'NAME': 'u794520423_apnifactory',
         'USER': 'u794520423_apnifactory',          # The SELECT-only user you created
-        'PASSWORD': 'U794520423_apnifactory',
+        'PASSWORD': 'Projects@14',
         'HOST': 'srv1415.hstgr.io',     # The Hostname from Hostinger Remote MySQL
         'PORT': '3306',
         'CONN_MAX_AGE': 600,
