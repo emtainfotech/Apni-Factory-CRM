@@ -8,7 +8,7 @@ def custom_404(request, exception=None):
     """
     accept = request.headers.get('Accept', '')
     if request.path.startswith('/api/') or 'application/json' in accept:
-        return JsonResponse(
+        resp = JsonResponse(
             {
                 'status': 'error',
                 'code': 404,
@@ -17,7 +17,11 @@ def custom_404(request, exception=None):
             },
             status=404,
         )
-    return render(request, 'core/404.html', {'requested_path': request.path}, status=404)
+        resp._is_custom_404 = True
+        return resp
+    resp = render(request, 'core/404.html', {'requested_path': request.path}, status=404)
+    resp._is_custom_404 = True
+    return resp
 
 
 def custom_500(request):
