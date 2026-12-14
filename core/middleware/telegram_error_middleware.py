@@ -7,7 +7,29 @@ from core.services import telegram_service
 
 logger = logging.getLogger(__name__)
 
-_IGNORE_404_PREFIXES = ('/static/', '/media/', '/favicon.ico', '/apple-touch-icon')
+_IGNORE_404_PREFIXES = ('/static/', '/media/', '/favicon.ico', '/apple-touch-icon', '/.well-known/')
+_IGNORE_404_SCANNER_SUBSTRINGS = (
+    '.php', '.env', '.git', 'wp-login', 'wp-admin', 'wp-content',
+    'wp-includes', 'xmlrpc', 'phpmyadmin', 'cgi-bin', 'boaform',
+)
+_IGNORE_404_BOT_AGENTS = (
+    'meta-externalagent', 'facebookexternalhit', 'googlebot', 'bingbot',
+    'applebot', 'yandex', 'baiduspider', 'bytespider', 'semrushbot',
+    'ahrefsbot', 'mj12bot', 'dotbot', 'petalbot', 'gptbot', 'claudebot',
+    'slurp', 'duckduckbot', 'crawler', 'spider',
+)
+
+
+def _is_noisy_404(path, user_agent):
+    lower_path = (path or '').lower()
+    if lower_path.startswith(_IGNORE_404_PREFIXES):
+        return True
+    if any(tok in lower_path for tok in _IGNORE_404_SCANNER_SUBSTRINGS):
+        return True
+    lower_ua = (user_agent or '').lower()
+    if any(bot in lower_ua for bot in _IGNORE_404_BOT_AGENTS):
+        return True
+    return False
 
 
 class TelegramErrorMiddleware(MiddlewareMixin):
@@ -59,7 +81,8 @@ class TelegramErrorMiddleware(MiddlewareMixin):
         try:
             if getattr(response, 'status_code', None) == 404:
                 path = getattr(request, 'path', '') or ''
-                if path.startswith(_IGNORE_404_PREFIXES):
+                user_agent = request.META.get('HTTP_USER_AGENT', '')
+                if _is_noisy_404(path, user_agent):
                     return response
 
                 ip_addr = self.get_client_ip(request)
@@ -83,7 +106,7 @@ class TelegramErrorMiddleware(MiddlewareMixin):
                     method=request.method,
                     user_info=self._get_user_str(request),
                     ip_address=ip_addr,
-                    user_agent=request.META.get('HTTP_USER_AGENT', ''),
+                    user_agent=user_agent,
                     referer=request.META.get('HTTP_REFERER', ''),
                 )
         except Exception as e:
