@@ -781,7 +781,7 @@
                             </div>
                         </div>
 
-                        <!-- Period Filter Switcher & Live Search -->
+                        <!-- Period Filter Switcher, Previous Date Picker & Live Search -->
                         <div class="d-flex flex-wrap align-items-center gap-2">
                             <!-- Period Switcher Buttons -->
                             <div class="btn-group btn-group-sm" role="group" aria-label="Figures Time Period">
@@ -790,6 +790,9 @@
                                 </a>
                                 <a href="?period=yesterday#employee-figures-section" class="btn {% if current_period == 'yesterday' %}btn-primary{% else %}btn-phoenix-secondary{% endif %}">
                                     Yesterday
+                                </a>
+                                <a href="?period=7days#employee-figures-section" class="btn {% if current_period == '7days' %}btn-primary{% else %}btn-phoenix-secondary{% endif %}">
+                                    Last 7 Days
                                 </a>
                                 <a href="?period=week#employee-figures-section" class="btn {% if current_period == 'week' %}btn-primary{% else %}btn-phoenix-secondary{% endif %}">
                                     This Week
@@ -802,8 +805,31 @@
                                 </a>
                             </div>
 
+                            <!-- Specific Previous Day / Date Range Filter -->
+                            <form method="get" action="#employee-figures-section" class="d-flex flex-wrap align-items-center gap-1" id="admin-prev-day-form">
+                                <input type="hidden" name="period" id="adminPeriodHidden" value="{% if current_period == 'custom' %}custom{% else %}date{% endif %}">
+                                <div class="input-group input-group-sm" style="width: auto;">
+                                    <span class="input-group-text fs-11 bg-white" title="Check calls & activity of any previous day"><i class="fas fa-calendar-day text-primary me-1"></i>Day</span>
+                                    <input type="date" name="date" id="adminSingleDateInput" class="form-control form-control-sm fs-10"
+                                           value="{{ selected_date }}" max="{{ today_iso }}" style="max-width: 135px;"
+                                           onchange="document.getElementById('adminPeriodHidden').value='date'; this.form.submit();"
+                                           title="Pick any previous date to inspect team calls">
+                                </div>
+                                <button type="button" class="btn btn-sm {% if current_period == 'custom' %}btn-primary{% else %}btn-phoenix-secondary{% endif %} fs-10"
+                                        onclick="document.getElementById('adminCustomRangeRow').classList.toggle('d-none');"
+                                        title="Filter by custom date range">
+                                    <i class="fas fa-calendar-alt me-1"></i>Range
+                                </button>
+                                <div class="d-flex align-items-center gap-1 {% if current_period != 'custom' %}d-none{% endif %}" id="adminCustomRangeRow">
+                                    <input type="date" name="start_date" class="form-control form-control-sm fs-10" value="{% if current_period == 'custom' %}{{ selected_start_date }}{% endif %}" max="{{ today_iso }}" style="max-width: 130px;">
+                                    <span class="fs-11 text-muted">to</span>
+                                    <input type="date" name="end_date" class="form-control form-control-sm fs-10" value="{% if current_period == 'custom' %}{{ selected_end_date }}{% endif %}" max="{{ today_iso }}" style="max-width: 130px;">
+                                    <button type="submit" class="btn btn-sm btn-primary fs-10" onclick="document.getElementById('adminSingleDateInput').value=''; document.getElementById('adminPeriodHidden').value='custom';">Apply</button>
+                                </div>
+                            </form>
+
                             <!-- Live Instant Search -->
-                            <div class="input-group input-group-sm" style="max-width: 220px;">
+                            <div class="input-group input-group-sm" style="max-width: 190px;">
                                 <span class="input-group-text bg-white border-end-0"><i class="fas fa-search text-muted fs-11"></i></span>
                                 <input type="text" class="form-control border-start-0 fs-10" id="emp-search-input" placeholder="Search employee..." onkeyup="filterEmployeeRows()">
                             </div>
@@ -814,7 +840,7 @@
                     <div class="row g-2 mt-3 pt-3 border-top border-200">
                         <div class="col-6 col-md-4 col-xl-2">
                             <div class="p-2 rounded bg-body border border-translucent text-center cursor-pointer hover-bg-light" style="cursor: pointer;"
-                                 onclick="openFigureModal('all', 'Team Overall', 'connected', '{{ current_period }}', '{{ request.GET.start_date }}', '{{ request.GET.end_date }}')"
+                                 onclick="openFigureModal('all', 'Team Overall', 'connected', '{{ current_period }}', '{{ selected_start_date }}', '{{ selected_end_date }}')"
                                  title="Click to view all connected customer records">
                                 <span class="text-muted fs-11 text-uppercase fw-semibold d-block">Connected ({{ period_label }})</span>
                                 <span class="fs-8 fw-bolder text-primary d-block">{{ team_total_connected }}</span>
@@ -825,7 +851,7 @@
                         </div>
                         <div class="col-6 col-md-4 col-xl-2">
                             <div class="p-2 rounded bg-body border border-translucent text-center cursor-pointer hover-bg-light" style="cursor: pointer;"
-                                 onclick="openFigureModal('all', 'Team Overall', 'created', '{{ current_period }}', '{{ request.GET.start_date }}', '{{ request.GET.end_date }}')"
+                                 onclick="openFigureModal('all', 'Team Overall', 'created', '{{ current_period }}', '{{ selected_start_date }}', '{{ selected_end_date }}')"
                                  title="Click to view all newly created profiles">
                                 <span class="text-muted fs-11 text-uppercase fw-semibold d-block">Profiles Created</span>
                                 <span class="fs-8 fw-bolder text-success d-block">+{{ team_profiles_created }}</span>
@@ -834,7 +860,7 @@
                         </div>
                         <div class="col-6 col-md-4 col-xl-2">
                             <div class="p-2 rounded bg-body border border-translucent text-center cursor-pointer hover-bg-light" style="cursor: pointer;"
-                                 onclick="openFigureModal('all', 'Team Overall', 'updated', '{{ current_period }}', '{{ request.GET.start_date }}', '{{ request.GET.end_date }}')"
+                                 onclick="openFigureModal('all', 'Team Overall', 'updated', '{{ current_period }}', '{{ selected_start_date }}', '{{ selected_end_date }}')"
                                  title="Click to view all profile updates and changes">
                                 <span class="text-muted fs-11 text-uppercase fw-semibold d-block">Profile Changes</span>
                                 <span class="fs-8 fw-bolder text-info d-block">+{{ team_profiles_updated }}</span>
@@ -843,16 +869,16 @@
                         </div>
                         <div class="col-6 col-md-4 col-xl-2">
                             <div class="p-2 rounded bg-body border border-translucent text-center cursor-pointer hover-bg-light" style="cursor: pointer;"
-                                 onclick="openFigureModal('all', 'Team Overall', 'calls', '{{ current_period }}', '{{ request.GET.start_date }}', '{{ request.GET.end_date }}')"
+                                 onclick="openFigureModal('all', 'Team Overall', 'calls', '{{ current_period }}', '{{ selected_start_date }}', '{{ selected_end_date }}')"
                                  title="Click to view all logged team calls">
-                                <span class="text-muted fs-11 text-uppercase fw-semibold d-block">Calls Made</span>
+                                <span class="text-muted fs-11 text-uppercase fw-semibold d-block">Calls Made ({{ period_label }})</span>
                                 <span class="fs-8 fw-bolder text-warning d-block">{{ team_calls_count }}</span>
-                                <span class="fs-11 text-muted">outreach dialed</span>
+                                <span class="fs-11 text-muted">click to inspect logs</span>
                             </div>
                         </div>
                         <div class="col-6 col-md-4 col-xl-2">
                             <div class="p-2 rounded bg-body border border-translucent text-center cursor-pointer hover-bg-light" style="cursor: pointer;"
-                                 onclick="openFigureModal('all', 'Team Overall', 'followups', '{{ current_period }}', '{{ request.GET.start_date }}', '{{ request.GET.end_date }}')"
+                                 onclick="openFigureModal('all', 'Team Overall', 'followups', '{{ current_period }}', '{{ selected_start_date }}', '{{ selected_end_date }}')"
                                  title="Click to view all follow-ups due today">
                                 <span class="text-muted fs-11 text-uppercase fw-semibold d-block">Follow-ups Today</span>
                                 <span class="fs-8 fw-bolder text-danger d-block">{{ team_followups_today }}</span>
@@ -940,7 +966,7 @@
                                     <!-- Connected Customers Figure -->
                                     <td class="text-center">
                                         <div role="button" class="cursor-pointer p-1 rounded hover-bg-subtle" style="cursor: pointer;"
-                                             onclick="openFigureModal('{{ emp.id }}', '{{ emp.get_full_name|default:emp.username|escapejs }}', 'connected', '{{ current_period }}', '{{ request.GET.start_date }}', '{{ request.GET.end_date }}')"
+                                             onclick="openFigureModal('{{ emp.id }}', '{{ emp.get_full_name|default:emp.username|escapejs }}', 'connected', '{{ current_period }}', '{{ selected_start_date }}', '{{ selected_end_date }}')"
                                              title="Click to view all connected buyer & seller accounts">
                                             <div class="fw-bolder fs-9 {% if emp.connected_customers_count > 0 %}text-primary{% else %}text-muted{% endif %}">
                                                 {{ emp.connected_customers_count }}
@@ -954,7 +980,7 @@
                                     <!-- Created Profiles -->
                                     <td class="text-center">
                                         <div role="button" class="cursor-pointer" style="cursor: pointer;"
-                                             onclick="openFigureModal('{{ emp.id }}', '{{ emp.get_full_name|default:emp.username|escapejs }}', 'created', '{{ current_period }}', '{{ request.GET.start_date }}', '{{ request.GET.end_date }}')"
+                                             onclick="openFigureModal('{{ emp.id }}', '{{ emp.get_full_name|default:emp.username|escapejs }}', 'created', '{{ current_period }}', '{{ selected_start_date }}', '{{ selected_end_date }}')"
                                              title="Click to view registered profiles">
                                             {% if emp.profiles_created_count > 0 %}
                                                 <span class="badge badge-phoenix badge-phoenix-success fs-10">+{{ emp.profiles_created_count }}</span>
@@ -966,7 +992,7 @@
                                     <!-- Updated Profiles -->
                                     <td class="text-center">
                                         <div role="button" class="cursor-pointer" style="cursor: pointer;"
-                                             onclick="openFigureModal('{{ emp.id }}', '{{ emp.get_full_name|default:emp.username|escapejs }}', 'updated', '{{ current_period }}', '{{ request.GET.start_date }}', '{{ request.GET.end_date }}')"
+                                             onclick="openFigureModal('{{ emp.id }}', '{{ emp.get_full_name|default:emp.username|escapejs }}', 'updated', '{{ current_period }}', '{{ selected_start_date }}', '{{ selected_end_date }}')"
                                              title="Click to view profile changes and updates">
                                             {% if emp.profiles_updated_count > 0 %}
                                                 <span class="badge badge-phoenix badge-phoenix-info fs-10">+{{ emp.profiles_updated_count }}</span>
@@ -978,20 +1004,25 @@
                                     <!-- Calls Made -->
                                     <td class="text-center">
                                         <div role="button" class="cursor-pointer" style="cursor: pointer;"
-                                             onclick="openFigureModal('{{ emp.id }}', '{{ emp.get_full_name|default:emp.username|escapejs }}', 'calls', '{{ current_period }}', '{{ request.GET.start_date }}', '{{ request.GET.end_date }}')"
+                                             onclick="openFigureModal('{{ emp.id }}', '{{ emp.get_full_name|default:emp.username|escapejs }}', 'calls', '{{ current_period }}', '{{ selected_start_date }}', '{{ selected_end_date }}')"
                                              title="Click to view calls dialed">
                                             {% if emp.calls_count > 0 %}
                                                 <span class="badge badge-phoenix badge-phoenix-warning fs-10 fw-bold">{{ emp.calls_count }} Calls</span>
+                                                {% if current_period != 'today' %}
                                                 <div class="fs-11 text-muted">{{ emp.today_calls_count }} today</div>
+                                                {% endif %}
                                             {% else %}
                                                 <span class="text-muted fs-10">-</span>
+                                                {% if current_period != 'today' and emp.today_calls_count > 0 %}
+                                                <div class="fs-11 text-muted">{{ emp.today_calls_count }} today</div>
+                                                {% endif %}
                                             {% endif %}
                                         </div>
                                     </td>
                                     <!-- Follow-ups Today -->
                                     <td class="text-center">
                                         <div role="button" class="cursor-pointer" style="cursor: pointer;"
-                                             onclick="openFigureModal('{{ emp.id }}', '{{ emp.get_full_name|default:emp.username|escapejs }}', 'followups', '{{ current_period }}', '{{ request.GET.start_date }}', '{{ request.GET.end_date }}')"
+                                             onclick="openFigureModal('{{ emp.id }}', '{{ emp.get_full_name|default:emp.username|escapejs }}', 'followups', '{{ current_period }}', '{{ selected_start_date }}', '{{ selected_end_date }}')"
                                              title="Click to view follow-ups due today">
                                             {% if emp.followups_today_count > 0 %}
                                                 <span class="badge badge-phoenix badge-phoenix-danger fs-10 fw-bold">{{ emp.followups_today_count }} Due</span>
@@ -1003,7 +1034,7 @@
                                     <!-- Assigned Pipeline -->
                                     <td class="text-center">
                                         <div role="button" class="cursor-pointer font-monospace fw-bold text-primary" style="cursor: pointer;"
-                                             onclick="openFigureModal('{{ emp.id }}', '{{ emp.get_full_name|default:emp.username|escapejs }}', 'pipeline', '{{ current_period }}', '{{ request.GET.start_date }}', '{{ request.GET.end_date }}')"
+                                             onclick="openFigureModal('{{ emp.id }}', '{{ emp.get_full_name|default:emp.username|escapejs }}', 'pipeline', '{{ current_period }}', '{{ selected_start_date }}', '{{ selected_end_date }}')"
                                              title="Click to view full assigned lead pipeline">
                                             {{ emp.assigned_customers_count }}
                                         </div>

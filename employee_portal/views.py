@@ -183,23 +183,50 @@ def dashboard(request):
     active_customers = Customer.objects.filter(assigned_to=request.user, status='customer').count()
     unassigned_leads_count = Customer.objects.filter(assigned_to__isnull=True).count()
 
-    # 1. Calls Analysis for Employee
+    # 1. Calls Analysis for Employee (with Previous Days / Date Filter)
+    from core.services.date_utils import resolve_dashboard_period_range
+    raw_call_period = request.GET.get('call_period', 'today').strip().lower()
+    call_date_str = request.GET.get('call_date', '').strip()
+    call_start_str = request.GET.get('start_date', '').strip()
+    call_end_str = request.GET.get('end_date', '').strip()
+    call_status_filter = request.GET.get('call_status', '').strip()
+
+    call_period, call_start, call_end, call_period_label, call_date_filter = resolve_dashboard_period_range(
+        period=raw_call_period,
+        start_date_str=call_start_str,
+        end_date_str=call_end_str,
+        specific_date_str=call_date_str,
+        today=today,
+    )
+
+    calls_period_all_qs = CallLog.objects.filter(employee=request.user, **call_date_filter)
+    period_calls_total = calls_period_all_qs.count()
+    period_connected_calls = calls_period_all_qs.filter(call_status='connected').count()
+    period_followup_calls = calls_period_all_qs.filter(call_status='follow_up').count()
+    period_not_connected_calls = calls_period_all_qs.filter(call_status__in=['not_connected', 'busy', 'no_answer']).count()
+    period_connection_rate = round((period_connected_calls / period_calls_total * 100), 1) if period_calls_total > 0 else 0
+
+    total_call_seconds = calls_period_all_qs.aggregate(s=Sum('call_duration'))['s'] or 0
+    call_talk_minutes = round(total_call_seconds / 60, 1) if total_call_seconds else 0
+
+    calls_period_filtered_qs = calls_period_all_qs
+    if call_status_filter in ('connected', 'not_connected', 'busy', 'no_answer', 'follow_up'):
+        calls_period_filtered_qs = calls_period_filtered_qs.filter(call_status=call_status_filter)
+
+    period_call_logs = calls_period_filtered_qs.select_related('customer').order_by('-created_at')[:100]
+
+    # Today baseline metrics
     calls_today_qs = CallLog.objects.filter(employee=request.user, created_at__date=today)
     today_calls = calls_today_qs.count()
     today_connected_calls = calls_today_qs.filter(call_status='connected').count()
     today_followup_calls = calls_today_qs.filter(call_status='follow_up').count()
     today_not_connected_calls = calls_today_qs.filter(call_status__in=['not_connected', 'busy', 'no_answer']).count()
-    connection_rate = round((today_connected_calls / today_calls * 100), 1) if today_calls > 0 else 0
-    
-    total_call_seconds = calls_today_qs.aggregate(s=Sum('call_duration'))['s'] or 0
-    call_talk_minutes = round(total_call_seconds / 60, 1) if total_call_seconds else 0
+    connection_rate = period_connection_rate
+    today_call_logs = period_call_logs
 
     week_start = today - timedelta(days=today.weekday())
     week_calls = CallLog.objects.filter(employee=request.user, created_at__date__gte=week_start).count()
     month_calls = CallLog.objects.filter(employee=request.user, created_at__year=today.year, created_at__month=today.month).count()
-
-    # Detailed calls today
-    today_call_logs = calls_today_qs.select_related('customer').order_by('-created_at')[:25]
 
     # Leads assigned to this employee waiting for their first call
     waiting_first_call_qs = Customer.objects.filter(assigned_to=request.user).annotate(c_count=Count('call_logs')).filter(c_count=0)
@@ -223,25 +250,25 @@ def dashboard(request):
         follow_up_date__isnull=False
     ).count()
 
-    # 3. Customers Connected by Employee (on basis of profile creation, profile changes, and calls)
-    created_cust_ids_today = set(Customer.objects.filter(
+    # 3. Customers Connected by Employee in Selected Call Period
+    created_cust_ids_period = set(Customer.objects.filter(
         created_by=request.user,
-        created_at__date=today
+        **call_date_filter
     ).values_list('id', flat=True))
 
-    updated_cust_ids_today = set(CustomerActivityLog.objects.filter(
+    updated_cust_ids_period = set(CustomerActivityLog.objects.filter(
         employee=request.user,
-        created_at__date=today
+        **call_date_filter
     ).values_list('customer_id', flat=True))
 
-    call_ids_today = set(calls_today_qs.values_list('customer_id', flat=True))
+    call_ids_period = set(calls_period_all_qs.values_list('customer_id', flat=True))
 
-    connected_today_cust_ids = created_cust_ids_today.union(updated_cust_ids_today).union(call_ids_today)
-    connected_today_count = len(connected_today_cust_ids)
-    connected_today_created = len(created_cust_ids_today)
-    connected_today_updated = len(updated_cust_ids_today)
-    connected_today_buyers = Customer.objects.filter(id__in=connected_today_cust_ids, customer_type='buyer').count()
-    connected_today_sellers = Customer.objects.filter(id__in=connected_today_cust_ids, customer_type='seller').count()
+    connected_period_cust_ids = created_cust_ids_period.union(updated_cust_ids_period).union(call_ids_period)
+    connected_today_count = len(connected_period_cust_ids)
+    connected_today_created = len(created_cust_ids_period)
+    connected_today_updated = len(updated_cust_ids_period)
+    connected_today_buyers = Customer.objects.filter(id__in=connected_period_cust_ids, customer_type='buyer').count()
+    connected_today_sellers = Customer.objects.filter(id__in=connected_period_cust_ids, customer_type='seller').count()
 
     # Month figures
     created_cust_ids_month = set(Customer.objects.filter(
@@ -302,6 +329,18 @@ def dashboard(request):
         'today_connected_calls': today_connected_calls,
         'today_followup_calls': today_followup_calls,
         'today_not_connected_calls': today_not_connected_calls,
+        'period_calls_total': period_calls_total,
+        'period_connected_calls': period_connected_calls,
+        'period_followup_calls': period_followup_calls,
+        'period_not_connected_calls': period_not_connected_calls,
+        'call_period': call_period,
+        'call_period_label': call_period_label,
+        'selected_call_date': call_start.strftime('%Y-%m-%d') if (call_period == 'date' and call_start) else call_date_str,
+        'selected_start_date': call_start.strftime('%Y-%m-%d') if call_start else '',
+        'selected_end_date': call_end.strftime('%Y-%m-%d') if call_end else '',
+        'selected_call_status': call_status_filter,
+        'today_iso': today.strftime('%Y-%m-%d'),
+        'call_status_choices': CallLog.CALL_STATUS_CHOICES,
         'connection_rate': connection_rate,
         'call_talk_minutes': call_talk_minutes,
         'week_calls': week_calls,

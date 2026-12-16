@@ -182,55 +182,20 @@ def admin_dashboard(request):
     
     # Team Performance & Attendance reports with Period Filter
     from datetime import timedelta
+    from core.services.date_utils import resolve_dashboard_period_range
     today = timezone.localdate()
-    period = request.GET.get('period', 'today').lower()
+    raw_period = request.GET.get('period', 'today').strip().lower()
+    start_date_str = request.GET.get('start_date', '').strip()
+    end_date_str = request.GET.get('end_date', '').strip()
+    specific_date_str = request.GET.get('date', '').strip()
 
-    if period == 'yesterday':
-        yesterday = today - timedelta(days=1)
-        start_date = yesterday
-        end_date = yesterday
-        period_label = "Yesterday"
-    elif period == 'week':
-        start_date = today - timedelta(days=today.weekday())
-        end_date = None
-        period_label = "This Week"
-    elif period == 'month':
-        start_date = today.replace(day=1)
-        end_date = None
-        period_label = "This Month"
-    elif period == 'year':
-        start_date = today.replace(month=1, day=1)
-        end_date = None
-        period_label = "This Year"
-    elif period == 'all':
-        start_date = None
-        end_date = None
-        period_label = "All Time"
-    elif period == 'custom':
-        start_date_str = request.GET.get('start_date', '').strip()
-        end_date_str = request.GET.get('end_date', '').strip()
-        from datetime import datetime as dt_parser
-        try:
-            start_date = dt_parser.strptime(start_date_str, '%Y-%m-%d').date() if start_date_str else None
-        except ValueError:
-            start_date = None
-        try:
-            end_date = dt_parser.strptime(end_date_str, '%Y-%m-%d').date() if end_date_str else None
-        except ValueError:
-            end_date = None
-        period_label = f"{start_date.strftime('%d %b') if start_date else ''} - {end_date.strftime('%d %b %Y') if end_date else ''}"
-    else:
-        period = 'today'
-        start_date = today
-        end_date = today
-        period_label = "Today"
-
-    if start_date and end_date:
-        date_filter = {'created_at__date__gte': start_date, 'created_at__date__lte': end_date}
-    elif start_date:
-        date_filter = {'created_at__date__gte': start_date}
-    else:
-        date_filter = {}
+    period, start_date, end_date, period_label, date_filter = resolve_dashboard_period_range(
+        period=raw_period,
+        start_date_str=start_date_str,
+        end_date_str=end_date_str,
+        specific_date_str=specific_date_str,
+        today=today,
+    )
 
     employees = list(User.objects.exclude(Q(role='admin') | Q(is_superuser=True)).order_by('username'))
     
@@ -312,6 +277,10 @@ def admin_dashboard(request):
         'employees': employees,
         'current_period': period,
         'period_label': period_label,
+        'selected_date': start_date.strftime('%Y-%m-%d') if (period == 'date' and start_date) else specific_date_str,
+        'selected_start_date': start_date.strftime('%Y-%m-%d') if start_date else '',
+        'selected_end_date': end_date.strftime('%Y-%m-%d') if end_date else '',
+        'today_iso': today.strftime('%Y-%m-%d'),
         'team_total_connected': team_total_connected,
         'team_connected_buyers': team_connected_buyers,
         'team_connected_sellers': team_connected_sellers,
@@ -401,43 +370,16 @@ def employee_figure_details(request):
     start_idx = (page - 1) * page_size
     end_idx = start_idx + page_size
 
+    from core.services.date_utils import resolve_dashboard_period_range
     today = timezone.localdate()
-    start_date = None
-    end_date = None
-
-    if period == 'today':
-        start_date = today
-        end_date = today
-    elif period == 'yesterday':
-        yesterday = today - timedelta(days=1)
-        start_date = yesterday
-        end_date = yesterday
-    elif period == 'week':
-        start_date = today - timedelta(days=today.weekday())
-        end_date = today
-    elif period == 'month':
-        start_date = today.replace(day=1)
-        end_date = today
-    elif period == 'year':
-        start_date = today.replace(month=1, day=1)
-        end_date = today
-    elif period == 'custom':
-        if start_date_str:
-            try:
-                start_date = datetime.strptime(start_date_str, '%Y-%m-%d').date()
-            except ValueError:
-                pass
-        if end_date_str:
-            try:
-                end_date = datetime.strptime(end_date_str, '%Y-%m-%d').date()
-            except ValueError:
-                pass
-
-    date_filter = {}
-    if start_date and end_date:
-        date_filter = {'created_at__date__gte': start_date, 'created_at__date__lte': end_date}
-    elif start_date:
-        date_filter = {'created_at__date__gte': start_date}
+    specific_date_str = request.GET.get('date', '').strip()
+    period, start_date, end_date, _, date_filter = resolve_dashboard_period_range(
+        period=period,
+        start_date_str=start_date_str,
+        end_date_str=end_date_str,
+        specific_date_str=specific_date_str,
+        today=today,
+    )
 
     emp = None
     emp_filter_cust = {}

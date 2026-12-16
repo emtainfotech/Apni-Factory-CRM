@@ -162,7 +162,7 @@
                         </div>
                         <div class="flex-grow-1 min-w-0">
                             <h3 class="mb-0 text-primary fw-bolder">{{ connected_today_count }}</h3>
-                            <p class="text-body-tertiary fs-10 mb-1 fw-bold text-uppercase text-truncate">Customers Connected</p>
+                            <p class="text-body-tertiary fs-10 mb-1 fw-bold text-uppercase text-truncate">Connected ({{ call_period_label }})</p>
                             <div class="d-flex gap-1 flex-wrap fs-11 mt-1">
                                 <span class="badge bg-info-subtle text-info border border-info-subtle px-1 py-0.5">🛍️ {{ connected_today_buyers }} Buyers</span>
                                 <span class="badge bg-success-subtle text-success border border-success-subtle px-1 py-0.5">🏭 {{ connected_today_sellers }} Sellers</span>
@@ -191,7 +191,7 @@
             </div>
         </div>
         
-        <!-- Calls Completed Today -->
+        <!-- Calls Completed (Selected Day / Period) -->
         <div class="col">
             <div class="card shadow-sm border-0 h-100 border-start border-4 border-success">
                 <div class="card-body p-3">
@@ -200,10 +200,10 @@
                             <i class="fas fa-phone-alt"></i>
                         </div>
                         <div class="flex-grow-1 min-w-0">
-                            <h3 class="mb-0 text-success fw-bolder">{{ today_calls }}</h3>
-                            <p class="text-body-tertiary fs-10 mb-1 fw-bold text-uppercase text-truncate">Calls Today</p>
+                            <h3 class="mb-0 text-success fw-bolder">{{ period_calls_total }}</h3>
+                            <p class="text-body-tertiary fs-10 mb-1 fw-bold text-uppercase text-truncate">Calls ({{ call_period_label }})</p>
                             <div class="fs-11 text-muted text-truncate">
-                                <span class="text-success fw-bold">{{ today_connected_calls }} connected</span> ({{ connection_rate }}%) &bull; {{ week_calls }} this wk
+                                <span class="text-success fw-bold">{{ period_connected_calls }} connected</span> ({{ connection_rate }}%) &bull; {{ week_calls }} this wk
                             </div>
                         </div>
                     </div>
@@ -249,7 +249,7 @@
     </div>
 
     <!-- SECTION: CALL OUTREACH & PERFORMANCE HUB -->
-    <div class="card shadow-sm border-0 mb-4 border-top border-4 border-primary">
+    <div class="card shadow-sm border-0 mb-4 border-top border-4 border-primary" id="call-outreach-hub">
         <div class="card-header bg-body-tertiary py-3">
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
                 <div class="d-flex align-items-center gap-2">
@@ -257,15 +257,15 @@
                         <i class="fas fa-headset fs-9"></i>
                     </span>
                     <div>
-                        <h5 class="mb-0 fw-bold">Call Center & Customer Outreach Hub</h5>
-                        <span class="text-body-tertiary fs-10">Real-time breakdown of your calls dialed, remarks, scheduled follow-ups, and pending first contacts</span>
+                        <h5 class="mb-0 fw-bold">Call Center & Customer Outreach Hub <span class="badge bg-primary-subtle text-primary fs-11 ms-1">{{ call_period_label }}</span></h5>
+                        <span class="text-body-tertiary fs-10">Check your calls dialed, remarks, and connection stats for Today, Yesterday, or any previous day</span>
                     </div>
                 </div>
                 
                 <!-- Quick Metric Badges -->
                 <div class="d-flex flex-wrap align-items-center gap-2">
                     <span class="badge bg-success-subtle text-success border border-success-subtle py-1 px-2 fs-10">
-                        <i class="fas fa-phone-alt me-1"></i><strong>{{ today_connected_calls }}</strong> Connected Today ({{ connection_rate }}%)
+                        <i class="fas fa-phone-alt me-1"></i><strong>{{ period_connected_calls }}</strong> Connected ({{ connection_rate }}%)
                     </span>
                     <span class="badge bg-info-subtle text-info border border-info-subtle py-1 px-2 fs-10">
                         <i class="fas fa-stopwatch me-1"></i><strong>{{ call_talk_minutes }}</strong> min Talk Time
@@ -283,11 +283,53 @@
                 </div>
             </div>
 
+            <!-- Previous Days Call Filter Toolbar -->
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 pt-2 border-top border-200">
+                <div class="btn-group btn-group-sm" role="group" aria-label="Call History Period">
+                    <a href="?call_period=today{% if selected_call_status %}&call_status={{ selected_call_status }}{% endif %}#call-outreach-hub" class="btn {% if call_period == 'today' %}btn-primary{% else %}btn-phoenix-secondary{% endif %}">Today</a>
+                    <a href="?call_period=yesterday{% if selected_call_status %}&call_status={{ selected_call_status }}{% endif %}#call-outreach-hub" class="btn {% if call_period == 'yesterday' %}btn-primary{% else %}btn-phoenix-secondary{% endif %}">Yesterday</a>
+                    <a href="?call_period=7days{% if selected_call_status %}&call_status={{ selected_call_status }}{% endif %}#call-outreach-hub" class="btn {% if call_period == '7days' %}btn-primary{% else %}btn-phoenix-secondary{% endif %}">Last 7 Days</a>
+                    <a href="?call_period=week{% if selected_call_status %}&call_status={{ selected_call_status }}{% endif %}#call-outreach-hub" class="btn {% if call_period == 'week' %}btn-primary{% else %}btn-phoenix-secondary{% endif %}">This Week</a>
+                    <a href="?call_period=month{% if selected_call_status %}&call_status={{ selected_call_status }}{% endif %}#call-outreach-hub" class="btn {% if call_period == 'month' %}btn-primary{% else %}btn-phoenix-secondary{% endif %}">This Month</a>
+                    <a href="?call_period=all{% if selected_call_status %}&call_status={{ selected_call_status }}{% endif %}#call-outreach-hub" class="btn {% if call_period == 'all' %}btn-primary{% else %}btn-phoenix-secondary{% endif %}">All</a>
+                </div>
+
+                <form method="get" action="#call-outreach-hub" class="d-flex flex-wrap align-items-center gap-2">
+                    <input type="hidden" name="call_period" id="empCallPeriodHidden" value="{% if call_period == 'custom' %}custom{% elif call_period == 'date' %}date{% else %}{{ call_period }}{% endif %}">
+                    <div class="input-group input-group-sm" style="width: auto;">
+                        <span class="input-group-text bg-white fs-11"><i class="fas fa-calendar-day text-primary me-1"></i>Previous Day</span>
+                        <input type="date" name="call_date" id="empCallDateInput" class="form-control form-control-sm fs-10"
+                               value="{{ selected_call_date }}" max="{{ today_iso }}" style="max-width: 140px;"
+                               onchange="document.getElementById('empCallPeriodHidden').value='date'; this.form.submit();"
+                               title="Pick any previous date to view calls">
+                    </div>
+
+                    <select name="call_status" class="form-select form-select-sm fs-10" style="width: auto;" onchange="this.form.submit()">
+                        <option value="">All Call Statuses</option>
+                        {% for val, label in call_status_choices %}
+                        <option value="{{ val }}" {% if selected_call_status == val %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+
+                    <button type="button" class="btn btn-sm {% if call_period == 'custom' %}btn-primary{% else %}btn-phoenix-secondary{% endif %} fs-10"
+                            onclick="document.getElementById('empCallRangeRow').classList.toggle('d-none');">
+                        <i class="fas fa-calendar-alt me-1"></i>Range
+                    </button>
+
+                    <div class="d-flex align-items-center gap-1 {% if call_period != 'custom' %}d-none{% endif %}" id="empCallRangeRow">
+                        <input type="date" name="start_date" class="form-control form-control-sm fs-10" value="{% if call_period == 'custom' %}{{ selected_start_date }}{% endif %}" max="{{ today_iso }}" style="max-width: 130px;">
+                        <span class="fs-11 text-muted">to</span>
+                        <input type="date" name="end_date" class="form-control form-control-sm fs-10" value="{% if call_period == 'custom' %}{{ selected_end_date }}{% endif %}" max="{{ today_iso }}" style="max-width: 130px;">
+                        <button type="submit" class="btn btn-sm btn-primary fs-10" onclick="document.getElementById('empCallDateInput').value=''; document.getElementById('empCallPeriodHidden').value='custom';">Apply</button>
+                    </div>
+                </form>
+            </div>
+
             <!-- Tab Navigation Bar -->
             <ul class="nav nav-tabs card-header-tabs mt-3 border-bottom-0" id="callHubTabs" role="tablist">
                 <li class="nav-item" role="presentation">
                     <button class="nav-link active fw-bold fs-9" id="tab-today-calls-btn" data-bs-toggle="tab" data-bs-target="#tab-today-calls" type="button" role="tab" aria-selected="true">
-                        <i class="fas fa-phone-volume text-success me-1"></i>Today's Calls & Logs ({{ today_calls }})
+                        <i class="fas fa-phone-volume text-success me-1"></i>Calls & Logs — {{ call_period_label }} ({{ period_calls_total }})
                     </button>
                 </li>
                 <li class="nav-item" role="presentation">
@@ -400,7 +442,7 @@
                                         </div>
                                     </td>
                                     <td class="text-nowrap text-body-secondary fs-10">
-                                        {{ log.created_at|date:"h:i A" }} IST
+                                        {{ log.created_at|date:"d M Y, h:i A" }} IST
                                     </td>
                                     <td class="pe-4 text-end">
                                         <div class="btn-group btn-group-sm">
@@ -419,8 +461,8 @@
                                         <div class="avatar avatar-xl bg-body-tertiary text-muted rounded-circle mx-auto mb-2 d-flex align-items-center justify-content-center">
                                             <i class="fas fa-phone-slash fs-6"></i>
                                         </div>
-                                        <h6 class="mb-1 text-body-highlight">No Calls Dialed Yet Today</h6>
-                                        <p class="fs-10 text-body-tertiary mb-3">Begin reaching out to your assigned leads to start generating connections.</p>
+                                        <h6 class="mb-1 text-body-highlight">No Calls Dialed ({{ call_period_label }})</h6>
+                                        <p class="fs-10 text-body-tertiary mb-3">No call logs found for the selected date/period. Pick another day or open the customer directory.</p>
                                         <a href="{% url 'employee_portal:customer_list' %}" class="btn btn-primary btn-sm">
                                             <i class="fas fa-users me-1"></i>Open Customer Directory
                                         </a>
