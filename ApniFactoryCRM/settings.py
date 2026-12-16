@@ -102,12 +102,12 @@ DATABASES = {
         'NAME': BASE_DIR / 'db.sqlite3',
     },
     'hostinger_db': {
-        'ENGINE': 'django.db.backends.mysql', # Assuming Hostinger uses MySQL/MariaDB
-        'NAME': 'u794520423_apnifactory',
-        'USER': 'u794520423_apnifactory',          # The SELECT-only user you created
-        'PASSWORD': 'Projects@14',
-        'HOST': 'srv1415.hstgr.io',     # The Hostname from Hostinger Remote MySQL
-        'PORT': '3306',
+        'ENGINE': 'django.db.backends.mysql',
+        'NAME': os.environ.get('HOSTINGER_DB_NAME', 'u794520423_sagar_af'),
+        'USER': os.environ.get('HOSTINGER_DB_USER', 'u794520423_sagar_af'),
+        'PASSWORD': os.environ.get('HOSTINGER_DB_PASSWORD', 'Manpower@05'),
+        'HOST': os.environ.get('HOSTINGER_DB_HOST', 'srv1415.hstgr.io'),     # Hostinger Remote MySQL hostname (use HOSTINGER_DB_HOST=127.0.0.1 in .env if running on Hostinger)
+        'PORT': os.environ.get('HOSTINGER_DB_PORT', '3306'),
         'CONN_MAX_AGE': 600,
         'CONN_HEALTH_CHECKS': True,
         'OPTIONS': {
