@@ -77,6 +77,19 @@ class BrandSerializer(serializers.Serializer):
     def get_image(self, obj):
         return format_image_url(getattr(obj, 'image', None))
 
+
+class CompanySerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    image = serializers.SerializerMethodField()
+    city = serializers.CharField(allow_blank=True, allow_null=True, default='')
+    state = serializers.CharField(allow_blank=True, allow_null=True, default='')
+    minordervalue = serializers.IntegerField(default=0)
+    status = serializers.IntegerField(default=1)
+
+    def get_image(self, obj):
+        return format_image_url(getattr(obj, 'photo', None))
+
 class SliderSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     title = serializers.CharField()

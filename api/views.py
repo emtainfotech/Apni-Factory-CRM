@@ -12,12 +12,12 @@ import math
 import re
 
 from hostinger_data.models import (
-    Products, Categories, SubCategories, Brands,
+    Products, Categories, SubCategories, Brands, Companies,
     Sliders, ProductAttributes, ShadeCards
 )
 from core.models import Customer, CustomerActivityLog
 from .serializers import (
-    CategorySerializer, BrandSerializer,
+    CategorySerializer, BrandSerializer, CompanySerializer,
     SliderSerializer, ProductListSerializer, ProductDetailSerializer,
     format_image_url, parse_multiple_images
 )
@@ -234,6 +234,33 @@ def brand_list_view(request):
     def _build():
         brands = Brands.objects.filter(status=1).order_by('name')
         serializer = BrandSerializer(brands, many=True)
+        return {'status': 'success', 'data': serializer.data}, status.HTTP_200_OK
+
+    return _execute_cached_endpoint(request, cache_key, 600, _build)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def company_list_view(request):
+    cache_key = "crm_api_companies_v1"
+
+    def _build():
+        qs = Companies.objects.filter(status=1).order_by('-id')
+        with_logo = []
+        without_logo = []
+        seen_names = set()
+        for comp in qs:
+            clean_name = (comp.name or '').strip()
+            norm = clean_name.lower()
+            if not norm or norm in seen_names:
+                continue
+            seen_names.add(norm)
+            if comp.photo and str(comp.photo).strip():
+                with_logo.append(comp)
+            else:
+                without_logo.append(comp)
+        companies = with_logo + without_logo
+        serializer = CompanySerializer(companies, many=True)
         return {'status': 'success', 'data': serializer.data}, status.HTTP_200_OK
 
     return _execute_cached_endpoint(request, cache_key, 600, _build)
