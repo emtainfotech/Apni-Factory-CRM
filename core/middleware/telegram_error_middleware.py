@@ -8,35 +8,11 @@ from core.services import telegram_service
 
 logger = logging.getLogger(__name__)
 
-_IGNORE_404_PREFIXES = ('/static/', '/media/', '/favicon.ico', '/apple-touch-icon', '/.well-known/')
-_IGNORE_404_SCANNER_SUBSTRINGS = (
-    '.php', '.env', '.git', 'wp-login', 'wp-admin', 'wp-content',
-    'wp-includes', 'xmlrpc', 'phpmyadmin', 'cgi-bin', 'boaform',
-)
-_IGNORE_404_BOT_AGENTS = (
-    'meta-externalagent', 'facebookexternalhit', 'googlebot', 'bingbot',
-    'applebot', 'yandex', 'baiduspider', 'bytespider', 'semrushbot',
-    'ahrefsbot', 'mj12bot', 'dotbot', 'petalbot', 'gptbot', 'claudebot',
-    'slurp', 'duckduckbot', 'crawler', 'spider',
-)
-
-
-def _is_noisy_404(path, user_agent):
-    lower_path = (path or '').lower()
-    if lower_path.startswith(_IGNORE_404_PREFIXES):
-        return True
-    if any(tok in lower_path for tok in _IGNORE_404_SCANNER_SUBSTRINGS):
-        return True
-    lower_ua = (user_agent or '').lower()
-    if any(bot in lower_ua for bot in _IGNORE_404_BOT_AGENTS):
-        return True
-    return False
-
 
 class TelegramErrorMiddleware(MiddlewareMixin):
     """
-    Middleware that captures unhandled exceptions (500s) and 404 responses,
-    dispatching rate-limited alerts to the configured Telegram chat/channel.
+    Middleware that captures unhandled exceptions (500s) and renders custom 404 pages
+    in debug mode, dispatching rate-limited 500 alerts to the configured Telegram chat/channel.
     """
 
     def get_client_ip(self, request):
@@ -78,44 +54,8 @@ class TelegramErrorMiddleware(MiddlewareMixin):
 
         return None
 
-    def _maybe_send_404_alert(self, request):
-        path = getattr(request, 'path', '') or ''
-        user_agent = request.META.get('HTTP_USER_AGENT', '')
-        if _is_noisy_404(path, user_agent):
-            return
-
-        ip_addr = self.get_client_ip(request)
-        full_path = request.get_full_path()
-        dedup_raw = f"404:{request.method}:{path}:{ip_addr}"
-        dedup_key = f"crm_tg_404_cd:{hashlib.md5(dedup_raw.encode('utf-8')).hexdigest()}"
-        if cache.get(dedup_key):
-            return
-
-        burst_key = "crm_tg_404_burst_v1"
-        burst_count = cache.get(burst_key, 0)
-        if burst_count >= 10:
-            return
-
-        cache.set(dedup_key, True, 600)
-        cache.set(burst_key, burst_count + 1, 300)
-
-        telegram_service.send_404_error_alert(
-            service_name="ApniFactory CRM",
-            path=full_path,
-            method=request.method,
-            user_info=self._get_user_str(request),
-            ip_address=ip_addr,
-            user_agent=user_agent,
-            referer=request.META.get('HTTP_REFERER', ''),
-        )
-
     def process_response(self, request, response):
         if getattr(response, 'status_code', None) == 404:
-            try:
-                self._maybe_send_404_alert(request)
-            except Exception as e:
-                logger.warning(f"TelegramErrorMiddleware failed to dispatch 404 alert: {e}")
-
             if (
                 settings.DEBUG
                 and not getattr(response, '_is_custom_404', False)
