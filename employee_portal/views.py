@@ -896,6 +896,10 @@ def customer_list(request):
     if date_preset == 'today':
         filter_start = today_date
         filter_end = today_date
+    elif date_preset == 'yesterday':
+        yesterday_date = today_date - timedelta(days=1)
+        filter_start = yesterday_date
+        filter_end = yesterday_date
     elif date_preset == 'week':
         filter_start = today_date - timedelta(days=today_date.weekday())
         filter_end = today_date

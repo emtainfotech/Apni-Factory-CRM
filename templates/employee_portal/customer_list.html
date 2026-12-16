@@ -153,6 +153,7 @@
                     <select name="date_preset" id="emp-filter-date-preset" class="form-select form-select-sm fs-9" onchange="toggleEmpCustomDates(this.value)">
                         <option value="" {% if not selected_date_preset %}selected{% endif %}>📅 All Dates (Recent First)</option>
                         <option value="today" {% if selected_date_preset == 'today' %}selected{% endif %}>📅 Today</option>
+                        <option value="yesterday" {% if selected_date_preset == 'yesterday' %}selected{% endif %}>📅 Yesterday</option>
                         <option value="week" {% if selected_date_preset == 'week' %}selected{% endif %}>📅 This Week</option>
                         <option value="month" {% if selected_date_preset == 'month' %}selected{% endif %}>📅 This Month</option>
                         <option value="year" {% if selected_date_preset == 'year' %}selected{% endif %}>📅 This Year</option>

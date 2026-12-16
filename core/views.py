@@ -185,17 +185,26 @@ def admin_dashboard(request):
     today = timezone.localdate()
     period = request.GET.get('period', 'today').lower()
 
-    if period == 'week':
+    if period == 'yesterday':
+        yesterday = today - timedelta(days=1)
+        start_date = yesterday
+        end_date = yesterday
+        period_label = "Yesterday"
+    elif period == 'week':
         start_date = today - timedelta(days=today.weekday())
+        end_date = None
         period_label = "This Week"
     elif period == 'month':
         start_date = today.replace(day=1)
+        end_date = None
         period_label = "This Month"
     elif period == 'year':
         start_date = today.replace(month=1, day=1)
+        end_date = None
         period_label = "This Year"
     elif period == 'all':
         start_date = None
+        end_date = None
         period_label = "All Time"
     elif period == 'custom':
         start_date_str = request.GET.get('start_date', '').strip()
@@ -213,9 +222,10 @@ def admin_dashboard(request):
     else:
         period = 'today'
         start_date = today
+        end_date = today
         period_label = "Today"
 
-    if period == 'custom' and start_date and end_date:
+    if start_date and end_date:
         date_filter = {'created_at__date__gte': start_date, 'created_at__date__lte': end_date}
     elif start_date:
         date_filter = {'created_at__date__gte': start_date}
@@ -398,6 +408,10 @@ def employee_figure_details(request):
     if period == 'today':
         start_date = today
         end_date = today
+    elif period == 'yesterday':
+        yesterday = today - timedelta(days=1)
+        start_date = yesterday
+        end_date = yesterday
     elif period == 'week':
         start_date = today - timedelta(days=today.weekday())
         end_date = today
@@ -2415,6 +2429,10 @@ def customer_list(request):
     if date_preset == 'today':
         filter_start = today_date
         filter_end = today_date
+    elif date_preset == 'yesterday':
+        yesterday_date = today_date - timedelta(days=1)
+        filter_start = yesterday_date
+        filter_end = yesterday_date
     elif date_preset == 'week':
         filter_start = today_date - timedelta(days=today_date.weekday())
         filter_end = today_date
