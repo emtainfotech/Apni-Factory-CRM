@@ -122,12 +122,24 @@ class Customer(models.Model):
         return ""
 
     def save(self, *args, **kwargs):
+        from core.services.phone_utils import normalize_indian_phone_10
+
         if self.last_name and str(self.last_name).strip().lower() in ('none', 'null', 'undefined', '-', '--'):
             self.last_name = ""
         if self.first_name and str(self.first_name).strip().lower() in ('none', 'null', 'undefined', '-', '--'):
             self.first_name = ""
         if self.company_name and str(self.company_name).strip().lower() in ('none', 'null', 'undefined', '-', '--'):
             self.company_name = ""
+
+        if self.phone:
+            norm_phone = normalize_indian_phone_10(self.phone)
+            if norm_phone:
+                self.phone = norm_phone
+        if self.whatsapp_number:
+            norm_wa = normalize_indian_phone_10(self.whatsapp_number)
+            if norm_wa:
+                self.whatsapp_number = norm_wa
+
         super().save(*args, **kwargs)
 
     def __str__(self):

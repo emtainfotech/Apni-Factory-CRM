@@ -27,18 +27,21 @@ def app_login(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def check_number(request):
+    from core.services.phone_utils import find_customer_by_phone, get_customer_remarks_payload
     phone = request.data.get('phone', '')
-    # Logic: Match last 10 digits to handle +91 or 0 prefix
-    clean_phone = phone.replace(" ", "").replace("-", "")[-10:]
-    
-    customer = Customer.objects.filter(phone__icontains=clean_phone).first()
-    
+    customer = find_customer_by_phone(phone)
+
     if customer:
+        remarks, total_remarks = get_customer_remarks_payload(customer, limit=10)
         return Response({
             'exists': True,
             'customer_id': customer.id,
-            'name': f"{customer.first_name} {customer.last_name}",
-            'company': customer.company_name
+            'name': f"{customer.first_name or ''} {customer.last_name or ''}".strip(),
+            'company': customer.company_name,
+            'assigned_to': (customer.assigned_to.get_full_name() or customer.assigned_to.username) if customer.assigned_to else 'Unassigned',
+            'notes': customer.notes or '',
+            'remarks_count': total_remarks,
+            'remarks': remarks,
         })
     return Response({'exists': False})
 @api_view(['POST'])

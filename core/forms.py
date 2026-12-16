@@ -80,15 +80,30 @@ class CustomerModalForm(forms.ModelForm):
         return val or ""
 
     def clean_phone(self):
-        phone = self.cleaned_data.get('phone')
-        if phone:
-            import re
-            digits = re.sub(r'\D', '', str(phone))
-            if len(digits) >= 10:
-                phone = digits[-10:]
-            else:
-                phone = digits
+        from core.services.phone_utils import normalize_indian_phone_10, is_valid_10_digit_phone, find_customer_by_phone
+        raw_phone = self.cleaned_data.get('phone')
+        phone = normalize_indian_phone_10(raw_phone)
+        if not is_valid_10_digit_phone(phone):
+            raise forms.ValidationError("Please enter a valid 10-digit mobile number (without 0 or +91).")
+        existing_cust = find_customer_by_phone(phone, exclude_pk=self.instance.pk if self.instance else None)
+        if existing_cust:
+            owner_info = f"Assigned to {existing_cust.assigned_to.get_display_name() or existing_cust.assigned_to.username}" if existing_cust.assigned_to else "Unassigned"
+            latest_log = existing_cust.call_logs.select_related('employee').order_by('-created_at').first()
+            rem_info = ""
+            if latest_log and latest_log.remark:
+                rem_by = (latest_log.employee.get_full_name() or latest_log.employee.username) if latest_log.employee else "Team"
+                rem_info = f" | Latest Remark ({rem_by}): {latest_log.remark[:120]}"
+            elif existing_cust.notes:
+                rem_info = f" | Notes: {existing_cust.notes[:120]}"
+            raise forms.ValidationError(
+                f"Contact '{phone}' already exists in CRM ({owner_info}{rem_info})."
+            )
         return phone
+
+    def clean_whatsapp_number(self):
+        from core.services.phone_utils import normalize_indian_phone_10
+        wa = self.cleaned_data.get('whatsapp_number')
+        return normalize_indian_phone_10(wa) if wa else ""
 
 
 class EmployeeCustomerCreateForm(forms.ModelForm):
@@ -159,16 +174,24 @@ class EmployeeCustomerCreateForm(forms.ModelForm):
         self.fields['phone'].required = True
 
     def clean_phone(self):
-        phone = self.cleaned_data.get('phone', '').strip()
-        if not phone:
+        from core.services.phone_utils import normalize_indian_phone_10, is_valid_10_digit_phone, find_customer_by_phone
+        raw_phone = self.cleaned_data.get('phone', '').strip()
+        if not raw_phone:
             raise forms.ValidationError("Mobile number is required.")
-        existing = Customer.objects.filter(phone=phone)
-        if self.instance and self.instance.pk:
-            existing = existing.exclude(pk=self.instance.pk)
-        if existing.exists():
-            existing_cust = existing.first()
-            owner_info = f" (Already assigned to {existing_cust.assigned_to.username})" if existing_cust.assigned_to else " (Unassigned)"
-            raise forms.ValidationError(f"A contact with phone number '{phone}' already exists in CRM{owner_info}.")
+        phone = normalize_indian_phone_10(raw_phone)
+        if not is_valid_10_digit_phone(phone):
+            raise forms.ValidationError("Please enter a valid 10-digit mobile number (without 0 or +91).")
+        existing_cust = find_customer_by_phone(phone, exclude_pk=self.instance.pk if self.instance and self.instance.pk else None)
+        if existing_cust:
+            owner_info = f"Assigned to {existing_cust.assigned_to.get_display_name() or existing_cust.assigned_to.username}" if existing_cust.assigned_to else "Unassigned"
+            latest_log = existing_cust.call_logs.select_related('employee').order_by('-created_at').first()
+            rem_info = ""
+            if latest_log and latest_log.remark:
+                rem_by = (latest_log.employee.get_full_name() or latest_log.employee.username) if latest_log.employee else "Team"
+                rem_info = f" | Latest Remark ({rem_by}): {latest_log.remark[:120]}"
+            elif existing_cust.notes:
+                rem_info = f" | Notes: {existing_cust.notes[:120]}"
+            raise forms.ValidationError(f"Contact '{phone}' already exists in CRM ({owner_info}{rem_info}).")
         return phone
 
     def clean_gst_number(self):
@@ -178,10 +201,9 @@ class EmployeeCustomerCreateForm(forms.ModelForm):
         return gst
 
     def clean_whatsapp_number(self):
+        from core.services.phone_utils import normalize_indian_phone_10
         wa = self.cleaned_data.get('whatsapp_number', '')
-        if wa:
-            wa = wa.strip()
-        return wa
+        return normalize_indian_phone_10(wa) if wa else ""
 
     def clean_last_name(self):
         val = self.cleaned_data.get('last_name')
@@ -333,18 +355,22 @@ class CustomerEditForm(forms.ModelForm):
                 self.fields['assigned_to'].disabled = True
 
     def clean_phone(self):
-        phone = self.cleaned_data.get('phone', '')
-        if phone:
-            phone = re.sub(r'\D', '', str(phone))
-            if len(phone) > 10 and phone.startswith('91'):
-                phone = phone[2:]
-            if len(phone) > 10 and phone.startswith('0'):
-                phone = phone[1:]
+        from core.services.phone_utils import normalize_indian_phone_10, is_valid_10_digit_phone, find_customer_by_phone
+        raw_phone = self.cleaned_data.get('phone', '')
+        phone = normalize_indian_phone_10(raw_phone)
+        if phone and not phone.startswith(('TEMP_', 'web_')) and not is_valid_10_digit_phone(phone):
+            raise forms.ValidationError("Please enter a valid 10-digit mobile number (without 0 or +91).")
         if phone and self.instance.pk:
-            exists = Customer.objects.filter(phone=phone).exclude(pk=self.instance.pk).exists()
-            if exists:
-                raise forms.ValidationError(f"Another customer with phone number {phone} already exists.")
+            dup = find_customer_by_phone(phone, exclude_pk=self.instance.pk)
+            if dup:
+                owner_info = f" ({dup.assigned_to.get_display_name() or dup.assigned_to.username})" if dup.assigned_to else " (Unassigned)"
+                raise forms.ValidationError(f"Another customer with phone number {phone} already exists{owner_info}.")
         return phone
+
+    def clean_whatsapp_number(self):
+        from core.services.phone_utils import normalize_indian_phone_10
+        wa = self.cleaned_data.get('whatsapp_number', '')
+        return normalize_indian_phone_10(wa) if wa else ""
 
     def clean_first_name(self):
         val = self.cleaned_data.get('first_name', '')

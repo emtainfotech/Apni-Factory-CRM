@@ -568,17 +568,23 @@ def quote_create_view(request):
         return Response({'status': 'error', 'message': 'Name is required'}, status=status.HTTP_400_BAD_REQUEST)
 
     try:
-        clean_phone = phone if phone else f"web_{name.replace(' ', '_').lower()[:15]}"
-        customer, _ = Customer.objects.get_or_create(
-            phone=clean_phone,
-            defaults={
-                'first_name': name,
-                'email': email,
-                'lead_source': 'website',
-                'status': 'lead',
-                'notes': f"Product: {product_name}, Qty: {quantity}, Msg: {message}"
-            }
-        )
+        from core.services.phone_utils import normalize_indian_phone_10, find_customer_by_phone, is_valid_10_digit_phone
+        clean_phone = normalize_indian_phone_10(phone) if phone else ""
+        if not clean_phone:
+            clean_phone = f"web_{name.replace(' ', '_').lower()[:15]}"
+        customer = find_customer_by_phone(clean_phone) if is_valid_10_digit_phone(clean_phone) else None
+        if not customer:
+            customer, _ = Customer.objects.get_or_create(
+                phone=clean_phone,
+                defaults={
+                    'first_name': name,
+                    'email': email,
+                    'whatsapp_number': clean_phone if is_valid_10_digit_phone(clean_phone) else '',
+                    'lead_source': 'website',
+                    'status': 'lead',
+                    'notes': f"Product: {product_name}, Qty: {quantity}, Msg: {message}"
+                }
+            )
 
         CustomerActivityLog.objects.create(
             customer=customer,

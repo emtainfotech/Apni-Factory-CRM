@@ -433,6 +433,7 @@
                                         <span class="input-group-text bg-primary-subtle text-primary fw-bold">+91</span>
                                         {{ modal_form.phone }}
                                     </div>
+                                    <div id="adminPhoneDupPreview" class="alert alert-warning py-2 px-3 fs-10 mt-2 d-none"></div>
                                     <div class="text-danger small">{{ modal_form.phone.errors }}</div>
                                 </div>
                                 <div class="col-md-6">
@@ -638,13 +639,79 @@
         }
     }
 
+    function normalizeAdminPhone10(val) {
+        let digits = String(val || '').replace(/\D/g, '');
+        while (digits.length > 10 && digits.startsWith('0')) digits = digits.slice(1);
+        while (digits.length > 10 && digits.startsWith('91')) {
+            digits = digits.slice(2);
+            while (digits.length > 10 && digits.startsWith('0')) digits = digits.slice(1);
+        }
+        return digits.length > 10 ? digits.slice(-10) : digits;
+    }
+
+    function escapeAdminHtml(str) {
+        return String(str || '').replace(/[&<>"']/g, m => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[m]));
+    }
+
     function copyModalPhoneToWa() {
         const phoneInput = document.querySelector('#addCustomerForm input[name="phone"]');
         const waInput = document.querySelector('#addCustomerForm input[name="whatsapp_number"]');
         if (phoneInput && waInput && phoneInput.value) {
-            waInput.value = phoneInput.value;
+            waInput.value = normalizeAdminPhone10(phoneInput.value);
         }
     }
+
+    document.addEventListener('DOMContentLoaded', function() {
+        const adminPhoneInput = document.querySelector('#addCustomerForm input[name="phone"]');
+        const adminWaInput = document.querySelector('#addCustomerForm input[name="whatsapp_number"]');
+        const dupBox = document.getElementById('adminPhoneDupPreview');
+        let adminDupTimer = null;
+
+        if (adminPhoneInput) {
+            adminPhoneInput.addEventListener('blur', function() {
+                const p10 = normalizeAdminPhone10(this.value);
+                if (p10.length === 10) this.value = p10;
+            });
+            adminPhoneInput.addEventListener('input', function() {
+                const p10 = normalizeAdminPhone10(this.value);
+                if (!dupBox) return;
+                if (p10.length < 10) {
+                    dupBox.classList.add('d-none');
+                    dupBox.innerHTML = '';
+                    return;
+                }
+                clearTimeout(adminDupTimer);
+                adminDupTimer = setTimeout(() => {
+                    fetch(`/core/customers/check-duplicate/?phone=${encodeURIComponent(p10)}`)
+                        .then(r => r.json())
+                        .then(data => {
+                            if (data.exists && data.customer) {
+                                const c = data.customer;
+                                const rems = (c.remarks || []).slice(0, 3).map(r =>
+                                    `<div class="mt-1 p-1 bg-white rounded border"><strong>${escapeAdminHtml(r.employee_name)}</strong> (${escapeAdminHtml(r.call_status_display)}): ${escapeAdminHtml(r.remark)}</div>`
+                                ).join('');
+                                dupBox.innerHTML = `
+                                    <div><strong><i class="fas fa-exclamation-triangle me-1"></i>Existing Contact (${escapeAdminHtml(c.phone)}):</strong> ${escapeAdminHtml(c.name)} &bull; Assigned to <strong>${escapeAdminHtml(c.assigned_to)}</strong> <a href="${c.profile_url}" class="fw-bold ms-1">Open Profile</a></div>
+                                    ${c.notes ? `<div class="mt-1"><em>Notes: ${escapeAdminHtml(c.notes)}</em></div>` : ''}
+                                    ${rems}
+                                `;
+                                dupBox.classList.remove('d-none');
+                            } else {
+                                dupBox.classList.add('d-none');
+                                dupBox.innerHTML = '';
+                            }
+                        })
+                        .catch(() => {});
+                }, 350);
+            });
+        }
+        if (adminWaInput) {
+            adminWaInput.addEventListener('blur', function() {
+                const w10 = normalizeAdminPhone10(this.value);
+                if (w10.length === 10) this.value = w10;
+            });
+        }
+    });
 
     // Date & Remark Filter Helpers
     function toggleAdminCustomDates(val) {

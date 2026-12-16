@@ -784,67 +784,26 @@ def add_customer(request):
 def check_customer_duplicate(request):
     """
     Checks if a customer/lead with the given mobile number already exists in the CRM.
-    Returns existing details for popup with direct profile redirect and skip options.
+    Returns existing details + all employees' remarks for popup with direct profile redirect.
     """
+    from core.services.phone_utils import (
+        normalize_indian_phone_10,
+        is_valid_10_digit_phone,
+        find_customer_by_phone,
+        build_duplicate_customer_payload,
+    )
     phone_query = request.GET.get('phone', '').strip()
-    if not phone_query:
+    phone10 = normalize_indian_phone_10(phone_query)
+    if not is_valid_10_digit_phone(phone10):
         return JsonResponse({'exists': False})
 
-    import re
-    from zoneinfo import ZoneInfo
-    clean_digits = re.sub(r'\D', '', phone_query)
-    phone10 = clean_digits[-10:] if len(clean_digits) >= 10 else clean_digits
-
-    if len(phone10) < 10:
-        return JsonResponse({'exists': False})
-
-    existing = Customer.objects.filter(
-        Q(phone__endswith=phone10) | Q(whatsapp_number__endswith=phone10)
-    ).select_related('assigned_to', 'created_by').first()
-
+    existing = find_customer_by_phone(phone10)
     if not existing:
         return JsonResponse({'exists': False})
 
-    assigned_name = 'Unassigned'
-    if existing.assigned_to:
-        assigned_name = existing.assigned_to.get_full_name() or existing.assigned_to.username
-
-    created_by_name = 'N/A'
-    if existing.created_by:
-        created_by_name = existing.created_by.get_full_name() or existing.created_by.username
-
-    ist_tz = ZoneInfo("Asia/Kolkata")
-    created_at_str = ''
-    if existing.created_at:
-        created_at_str = existing.created_at.astimezone(ist_tz).strftime('%d %b %Y, %I:%M %p')
-
-    full_name = f"{existing.first_name or ''} {existing.last_name or ''}".strip()
-    display_name = full_name or existing.company_name or existing.phone
-
-    profile_url = reverse('employee_portal:customer_detail', kwargs={'customer_id': existing.id})
-
     return JsonResponse({
         'exists': True,
-        'customer': {
-            'id': existing.id,
-            'name': display_name,
-            'first_name': existing.first_name or '',
-            'last_name': existing.last_name or '',
-            'company_name': existing.company_name or '',
-            'customer_type': existing.customer_type,
-            'customer_type_display': existing.get_customer_type_display(),
-            'phone': existing.phone,
-            'whatsapp_number': existing.whatsapp_number or '',
-            'email': existing.email or '',
-            'city': existing.city or '',
-            'state': existing.state or '',
-            'status': existing.get_status_display() if hasattr(existing, 'get_status_display') else existing.status,
-            'lead_source': existing.get_lead_source_display() if hasattr(existing, 'get_lead_source_display') else existing.lead_source,
-            'assigned_to': assigned_name,
-            'created_by': created_by_name,
-            'created_at': created_at_str,
-            'profile_url': profile_url,
-        }
+        'customer': build_duplicate_customer_payload(existing, portal='employee'),
     })
 
 
@@ -992,13 +951,19 @@ def customer_list(request):
         qs = qs.filter(last_call_status=connection_status_filter)
 
     if query:
-        qs = qs.filter(
-            Q(first_name__icontains=query) | 
+        from core.services.phone_utils import normalize_indian_phone_10
+        norm_q = normalize_indian_phone_10(query)
+        q_filter = (
+            Q(first_name__icontains=query) |
             Q(last_name__icontains=query) |
             Q(email__icontains=query) |
             Q(phone__icontains=query) |
+            Q(whatsapp_number__icontains=query) |
             Q(company_name__icontains=query)
         )
+        if norm_q and norm_q != query and len(norm_q) >= 7:
+            q_filter |= Q(phone__icontains=norm_q) | Q(whatsapp_number__icontains=norm_q)
+        qs = qs.filter(q_filter)
 
     if status_filter:
         qs = qs.filter(status=status_filter)
@@ -1013,6 +978,21 @@ def customer_list(request):
 
     # 4. Filtered Count
     total_filtered_count = qs.count()
+
+    # Cross-employee duplicate / remark visibility when searching a 10-digit phone number
+    cross_employee_match = None
+    if query and total_filtered_count == 0 and assigned_filter != 'all':
+        from core.services.phone_utils import (
+            normalize_indian_phone_10,
+            is_valid_10_digit_phone,
+            find_customer_by_phone,
+            build_duplicate_customer_payload,
+        )
+        q10 = normalize_indian_phone_10(query)
+        if is_valid_10_digit_phone(q10):
+            matched_cust = find_customer_by_phone(q10)
+            if matched_cust:
+                cross_employee_match = build_duplicate_customer_payload(matched_cust, portal='employee')
 
     # Quick Summary Counts
     my_total_count = Customer.objects.filter(Q(assigned_to=request.user) | Q(created_by=request.user)).count()
@@ -1089,6 +1069,7 @@ def customer_list(request):
         'selected_date_preset': date_preset,
         'selected_start_date': start_date_str,
         'selected_end_date': end_date_str,
+        'cross_employee_match': cross_employee_match,
         'create_customer_form': EmployeeCustomerCreateForm(initial={'country': 'India', 'lead_source': 'manual', 'status': 'lead', 'customer_type': 'seller'}),
     }
     return render(request, 'employee_portal/customer_list.html', context)
@@ -1347,8 +1328,8 @@ def customer_detail(request, customer_id):
     # Fetch local records
     invoices = customer.invoices.all().order_by('-created_at')
     transactions = customer.transactions.all().order_by('-transaction_date')
-    call_logs = customer.call_logs.all().order_by('-created_at')
-    activities = customer.activities.all().order_by('-created_at')
+    call_logs = customer.call_logs.select_related('employee').all().order_by('-created_at')
+    activities = customer.activities.select_related('employee').all().order_by('-created_at')
     
     # Match remote Hostinger orders
     remote_orders = get_single_customer_remote_orders(customer)
@@ -2035,8 +2016,10 @@ def convert_vendor_to_customer(request, vendor_id):
     Converts a searched Vendor/Buyer into an official Customer/Buyer lead in the employee's CRM pipeline.
     Allows passing ?target_type=buyer or ?target_type=seller.
     """
+    from core.services.phone_utils import normalize_indian_phone_10, find_customer_by_phone
     vendor = get_object_or_404(VendorProfile, id=vendor_id)
-    phone = vendor.mobile_number or vendor.phone_number or ''
+    raw_phone = vendor.mobile_number or vendor.phone_number or ''
+    phone = normalize_indian_phone_10(raw_phone)
 
     requested_type = request.GET.get('target_type') or request.POST.get('target_type')
     if requested_type in ('buyer', 'seller'):
@@ -2045,14 +2028,26 @@ def convert_vendor_to_customer(request, vendor_id):
         cust_type = 'seller' if vendor.party_type == 'SELLER' else 'buyer'
 
     if phone:
-        existing = Customer.objects.filter(phone=phone).first()
+        existing = find_customer_by_phone(phone)
         if existing:
-            messages.info(request, f"Contact with phone {phone} already exists as '{existing.first_name}'.")
+            owner_name = (existing.assigned_to.get_full_name() or existing.assigned_to.username) if existing.assigned_to else 'Unassigned'
+            latest_log = existing.call_logs.select_related('employee').order_by('-created_at').first()
+            rem_note = ""
+            if latest_log and latest_log.remark:
+                rem_by = (latest_log.employee.get_full_name() or latest_log.employee.username) if latest_log.employee else 'Team'
+                rem_note = f" Latest remark by {rem_by}: \"{latest_log.remark[:120]}\""
+            elif existing.notes:
+                rem_note = f" Notes: \"{existing.notes[:120]}\""
+            messages.info(
+                request,
+                f"Contact {existing.phone} already exists as '{existing.display_title}' (Assigned to: {owner_name}).{rem_note}"
+            )
             return redirect('employee_portal:customer_detail', customer_id=existing.id)
 
     new_cust = Customer.objects.create(
         first_name=vendor.store_name,
         phone=phone or f"TEMP_{vendor.id}",
+        whatsapp_number=phone or '',
         email=vendor.email_address or None,
         company_name=vendor.store_name,
         address=vendor.street_address or '',
@@ -2742,18 +2737,19 @@ def start_whatsapp_chat(request):
             VendorProfile,
             Q(id=vendor_id) & (Q(created_by=request.user) | Q(assigned_to=request.user))
         )
-        phone = vendor.mobile_number or vendor.phone_number or ''
+        from core.services.phone_utils import normalize_indian_phone_10, find_customer_by_phone
+        raw_phone = vendor.mobile_number or vendor.phone_number or ''
+        phone = normalize_indian_phone_10(raw_phone)
 
-        # Check if customer already exists for this phone
-        existing = None
-        if phone:
-            existing = Customer.objects.filter(phone=phone).first()
+        # Check if customer already exists for this normalized phone
+        existing = find_customer_by_phone(phone) if phone else None
 
         if not existing:
             cust_type = 'seller' if vendor.party_type == 'SELLER' else 'buyer'
             existing = Customer.objects.create(
                 first_name=vendor.store_name,
                 phone=phone or f"TEMP_{vendor.id}",
+                whatsapp_number=phone or '',
                 email=vendor.email_address or None,
                 company_name=vendor.store_name,
                 address=vendor.street_address or '',
@@ -2878,34 +2874,33 @@ def whatsapp_start_new_chat(request):
     initial_message = request.POST.get('initial_message', '').strip()
     attach_seller_guide = request.POST.get('attach_seller_guide') in ('true', '1', True)
 
-    digits = ''.join(c for c in raw_phone if c.isdigit())
-    if len(digits) < 10:
-        return JsonResponse({'status': 'error', 'message': 'Please enter a valid 10-digit mobile number.'}, status=400)
+    from core.services.phone_utils import normalize_indian_phone_10, is_valid_10_digit_phone, find_customer_by_phone
+    short_phone = normalize_indian_phone_10(raw_phone)
+    if not is_valid_10_digit_phone(short_phone):
+        return JsonResponse({'status': 'error', 'message': 'Please enter a valid 10-digit mobile number (without 0 or 91).'}, status=400)
 
-    clean_phone = format_whatsapp_phone(raw_phone)
-    short_phone = clean_phone[2:] if clean_phone.startswith('91') and len(clean_phone) == 12 else clean_phone
+    clean_phone = format_whatsapp_phone(short_phone)
 
-    # Search for existing customer
-    customer = Customer.objects.filter(
-        Q(phone=clean_phone) | Q(phone=short_phone) |
-        Q(whatsapp_number=clean_phone) | Q(whatsapp_number=short_phone)
-    ).first()
+    # Search for existing customer across all phone formats
+    customer = find_customer_by_phone(short_phone)
 
     is_new = False
     if not customer:
+        is_new = True
         customer = Customer.objects.create(
             first_name=customer_name or f"Lead {short_phone[-4:]}",
-            phone=clean_phone,
-            whatsapp_number=clean_phone,
+            phone=short_phone,
+            whatsapp_number=short_phone,
             customer_type=customer_type,
-            lead_source='whatsapp'
+            lead_source='whatsapp',
+            assigned_to=request.user,
+            created_by=request.user,
         )
-        is_new = True
     else:
         if customer_name and not customer.first_name:
             customer.first_name = customer_name
         if not customer.whatsapp_number:
-            customer.whatsapp_number = clean_phone
+            customer.whatsapp_number = short_phone
         customer.save()
 
     target_phone = customer.whatsapp_number or customer.phone

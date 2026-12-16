@@ -287,6 +287,21 @@
                     </div>
                 </div>
 
+                <!-- Cross-Employee Remarks & Notes Section -->
+                <div class="border border-200 rounded-3 bg-body-tertiary p-3 mb-3">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="fs-9 fw-bold text-uppercase text-primary mb-0">
+                            <i class="fas fa-comments me-1"></i>Team Remarks & Call History
+                        </h6>
+                        <span class="badge bg-primary-subtle text-primary fs-11" id="dupRemarksCountBadge">0</span>
+                    </div>
+                    <div id="dupNotesBox" class="alert alert-light border py-2 px-3 fs-10 mb-2 d-none">
+                        <strong class="text-body-emphasis d-block mb-1"><i class="fas fa-sticky-note text-warning me-1"></i>Profile Notes:</strong>
+                        <span id="dupNotesText" class="text-body-secondary"></span>
+                    </div>
+                    <div id="dupRemarksList" style="max-height: 200px; overflow-y: auto;"></div>
+                </div>
+
                 <div class="text-body-tertiary fs-11">
                     What would you like to do? You can open the customer's profile or skip and edit the mobile number.
                 </div>
@@ -406,9 +421,28 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
+    function normalizeIndianPhone10(val) {
+        let digits = String(val || '').replace(/\D/g, '');
+        while (digits.length > 10 && digits.startsWith('0')) {
+            digits = digits.slice(1);
+        }
+        while (digits.length > 10 && digits.startsWith('91')) {
+            digits = digits.slice(2);
+            while (digits.length > 10 && digits.startsWith('0')) {
+                digits = digits.slice(1);
+            }
+        }
+        return digits.length > 10 ? digits.slice(-10) : digits;
+    }
+
+    function escapeHtml(str) {
+        return String(str || '').replace(/[&<>"']/g, function(m) {
+            return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[m];
+        });
+    }
+
     function checkDuplicatePhone(phoneVal, showPopupImmediately = false, callback = null) {
-        const cleanDigits = (phoneVal || '').replace(/\D/g, '');
-        const phone10 = cleanDigits.length >= 10 ? cleanDigits.slice(-10) : cleanDigits;
+        const phone10 = normalizeIndianPhone10(phoneVal);
 
         if (phone10.length < 10) {
             currentDuplicate = null;
@@ -481,6 +515,41 @@ document.addEventListener('DOMContentLoaded', function() {
         document.getElementById('dupAssignedTo').innerText = cust.assigned_to || 'Unassigned';
         document.getElementById('dupCreatedAt').innerText = cust.created_at || 'N/A';
 
+        // Render cross-employee remarks & notes
+        const remarksCountBadge = document.getElementById('dupRemarksCountBadge');
+        const notesBox = document.getElementById('dupNotesBox');
+        const notesText = document.getElementById('dupNotesText');
+        const remarksList = document.getElementById('dupRemarksList');
+        const remarks = Array.isArray(cust.remarks) ? cust.remarks : [];
+        if (remarksCountBadge) remarksCountBadge.innerText = `${cust.remarks_count || remarks.length} log(s)`;
+        if (notesBox && notesText) {
+            if (cust.notes && cust.notes.trim()) {
+                notesText.innerText = cust.notes.trim();
+                notesBox.classList.remove('d-none');
+            } else {
+                notesBox.classList.add('d-none');
+            }
+        }
+        if (remarksList) {
+            if (remarks.length === 0) {
+                remarksList.innerHTML = '<div class="text-muted fs-10 fst-italic py-2 text-center">No call remarks logged yet for this contact.</div>';
+            } else {
+                remarksList.innerHTML = remarks.map(r => `
+                    <div class="bg-body-highlight border rounded-2 p-2 mb-2 fs-10">
+                        <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-1">
+                            <span class="fw-bold text-primary"><i class="fas fa-user-circle me-1"></i>${escapeHtml(r.employee_name || r.employee_username || 'Team')}</span>
+                            <span class="badge bg-secondary-subtle text-secondary fs-11">${escapeHtml(r.call_status_display || r.call_status)}</span>
+                        </div>
+                        <div class="text-body-emphasis mb-1">${escapeHtml(r.remark)}</div>
+                        <div class="text-body-tertiary fs-11 d-flex justify-content-between">
+                            <span>${escapeHtml(r.created_at)}</span>
+                            ${r.follow_up_date ? `<span class="text-warning fw-semibold">Follow-up: ${escapeHtml(r.follow_up_date)}</span>` : ''}
+                        </div>
+                    </div>
+                `).join('');
+            }
+        }
+
         document.getElementById('btnDupRedirect').href = cust.profile_url;
 
         const dupModalEl = document.getElementById('duplicateCustomerModal');
@@ -503,9 +572,21 @@ document.addEventListener('DOMContentLoaded', function() {
         });
 
         phoneInput.addEventListener('blur', function() {
-            const val = this.value.replace(/\D/g, '');
-            if (val.length >= 10) {
-                checkDuplicatePhone(val, false);
+            const p10 = normalizeIndianPhone10(this.value);
+            if (p10.length === 10 && this.value.trim() !== p10) {
+                this.value = p10;
+            }
+            if (p10.length >= 10) {
+                checkDuplicatePhone(p10, false);
+            }
+        });
+    }
+
+    if (waInput) {
+        waInput.addEventListener('blur', function() {
+            const w10 = normalizeIndianPhone10(this.value);
+            if (w10.length === 10 && this.value.trim() !== w10) {
+                this.value = w10;
             }
         });
     }
@@ -536,9 +617,11 @@ document.addEventListener('DOMContentLoaded', function() {
     const form = document.getElementById('addCustomerModalForm');
     if (form) {
         form.addEventListener('submit', function(event) {
-            const phone = phoneInput ? phoneInput.value.trim() : '';
-            const cleanDigits = phone.replace(/\D/g, '');
-            if (!phone || cleanDigits.length < 10) {
+            const phone = phoneInput ? normalizeIndianPhone10(phoneInput.value.trim()) : '';
+            if (phoneInput && phone.length === 10) phoneInput.value = phone;
+            if (waInput && waInput.value.trim()) waInput.value = normalizeIndianPhone10(waInput.value.trim());
+            const cleanDigits = phone;
+            if (!phone || cleanDigits.length !== 10) {
                 event.preventDefault();
                 event.stopPropagation();
                 phoneInput.classList.add('is-invalid');

@@ -2353,13 +2353,19 @@ def customer_list(request):
     # 1. Search Query
     query = request.GET.get('q', '').strip()
     if query:
-        qs = qs.filter(
-            Q(first_name__icontains=query) | 
+        from core.services.phone_utils import normalize_indian_phone_10
+        norm_q = normalize_indian_phone_10(query)
+        q_filter = (
+            Q(first_name__icontains=query) |
             Q(last_name__icontains=query) |
             Q(email__icontains=query) |
             Q(phone__icontains=query) |
+            Q(whatsapp_number__icontains=query) |
             Q(company_name__icontains=query)
         )
+        if norm_q and norm_q != query and len(norm_q) >= 7:
+            q_filter |= Q(phone__icontains=norm_q) | Q(whatsapp_number__icontains=norm_q)
+        qs = qs.filter(q_filter)
 
     # 2. Filters
     status_filter = request.GET.get('status', '').strip()
@@ -2892,8 +2898,13 @@ def process_import(data, request, filename="Uploaded File"):
     EMAIL_KEYS = ['email', 'email id', 'email address', 'mail', 'e-mail']
     NOTE_KEYS = ['notes', 'note', 'remark', 'remarks', 'comment', 'comments', 'description']
 
-    # Pre-cache existing phones
-    existing_phones = set(Customer.objects.values_list('phone', flat=True))
+    # Pre-cache existing normalized 10-digit phones
+    from core.services.phone_utils import normalize_indian_phone_10, is_valid_10_digit_phone
+    existing_phones = {
+        normalize_indian_phone_10(p)
+        for p in Customer.objects.values_list('phone', flat=True)
+        if p
+    }
     users_by_username = {u.username.lower(): u for u in User.objects.filter(is_active=True)}
 
     lead_source_map = {label.lower(): key for key, label in Customer.LEAD_SOURCE_CHOICES}
@@ -2925,18 +2936,14 @@ def process_import(data, request, filename="Uploaded File"):
                 })
             continue
             
-        # Clean Phone
-        phone_str = str(raw_phone).strip()
-        if phone_str.endswith('.0'):
-            phone_str = phone_str[:-2]
-        digits_only = ''.join(c for c in phone_str if c.isdigit())
-        phone = digits_only[-10:] if len(digits_only) >= 10 else digits_only
-        
-        if len(phone) < 10:
+        # Clean Phone to canonical 10-digit Indian mobile (strip leading 0 / +91 / 91)
+        phone = normalize_indian_phone_10(raw_phone)
+
+        if not is_valid_10_digit_phone(phone):
             failed_records.append({
                 'row': index + 2,
                 'phone': str(raw_phone)[:20],
-                'reason': f"Invalid number format '{raw_phone}' (must be at least 10 digits)"
+                'reason': f"Invalid number format '{raw_phone}' (must normalize to 10 digits without 0/91)"
             })
             continue
 
@@ -2979,6 +2986,7 @@ def process_import(data, request, filename="Uploaded File"):
             first_name=first_name,
             last_name=last_name,
             phone=phone,
+            whatsapp_number=phone,
             email=email,
             company_name=company_name,
             address=address,
@@ -4249,24 +4257,21 @@ def process_conversation(phone, profile_name, message, media_id=None):
     from django.db.models import Q
     from .bot_messages import BOT_RESPONSES
     from .utils import download_whatsapp_media
-    
-    clean_phone = phone
-    short_phone = clean_phone[2:] if clean_phone.startswith('91') and len(clean_phone) == 12 else clean_phone
-    
-    customer = Customer.objects.filter(
-        Q(phone=clean_phone) | Q(phone=short_phone) | Q(whatsapp_number=clean_phone)
-    ).first()
-    
+    from core.services.phone_utils import normalize_indian_phone_10, find_customer_by_phone
+
+    clean_10 = normalize_indian_phone_10(phone) or phone
+    customer = find_customer_by_phone(phone)
+
     if not customer:
         customer = Customer.objects.create(
-            phone=clean_phone,
+            phone=clean_10,
             first_name=profile_name,
             lead_source='whatsapp',
-            whatsapp_number=clean_phone
+            whatsapp_number=clean_10
         )
         CustomerPreference.objects.create(customer=customer)
     elif not customer.whatsapp_number:
-        customer.whatsapp_number = clean_phone
+        customer.whatsapp_number = clean_10
         customer.save()
 
     chat = WhatsAppChat(customer=customer, message=message, direction='incoming', is_read=False)
@@ -5139,13 +5144,17 @@ def whatsapp_marketing(request):
                     if response.status_code in [200, 201]:
                         success_count += 1
                         try:
+                            from core.services.phone_utils import normalize_indian_phone_10, find_customer_by_phone
                             name_val = 'Unknown'
                             if 'name' in header_map:
                                 name_val = row[header_map['name']]
-                            cust, _ = Customer.objects.get_or_create(
-                                phone=phone,
-                                defaults={'first_name': str(name_val) or 'Unknown', 'whatsapp_number': phone, 'lead_source': 'whatsapp'}
-                            )
+                            clean_10 = normalize_indian_phone_10(phone) or phone
+                            cust = find_customer_by_phone(clean_10)
+                            if not cust:
+                                cust, _ = Customer.objects.get_or_create(
+                                    phone=clean_10,
+                                    defaults={'first_name': str(name_val) or 'Unknown', 'whatsapp_number': clean_10, 'lead_source': 'whatsapp'}
+                                )
                             WhatsAppChat.objects.create(
                                 customer=cust,
                                 message=f"[Template Sent]: {template_name}",
@@ -5200,13 +5209,17 @@ def whatsapp_marketing(request):
                     if response.status_code in [200, 201]:
                         success_count += 1
                         try:
+                            from core.services.phone_utils import normalize_indian_phone_10, find_customer_by_phone
                             name_val = 'Unknown'
                             if 'name' in header_map:
                                 name_val = item['row'][header_map['name']]
-                            cust, _ = Customer.objects.get_or_create(
-                                phone=phone,
-                                defaults={'first_name': str(name_val) or 'Unknown', 'whatsapp_number': phone, 'lead_source': 'whatsapp'}
-                            )
+                            clean_10 = normalize_indian_phone_10(phone) or phone
+                            cust = find_customer_by_phone(clean_10)
+                            if not cust:
+                                cust, _ = Customer.objects.get_or_create(
+                                    phone=clean_10,
+                                    defaults={'first_name': str(name_val) or 'Unknown', 'whatsapp_number': clean_10, 'lead_source': 'whatsapp'}
+                                )
                             WhatsAppChat.objects.create(
                                 customer=cust,
                                 message=custom_message if custom_message else "[Image Sent]",
@@ -6280,6 +6293,7 @@ def whatsapp_start_new_chat(request):
 
     from core.utils import send_text_message, format_whatsapp_phone
     from core.models import WhatsAppLead
+    from core.services.phone_utils import normalize_indian_phone_10, is_valid_10_digit_phone, find_customer_by_phone
 
     raw_phone = request.POST.get('phone', '').strip()
     customer_name = request.POST.get('name', '').strip()
@@ -6287,17 +6301,12 @@ def whatsapp_start_new_chat(request):
     initial_message = request.POST.get('initial_message', '').strip()
     attach_seller_guide = request.POST.get('attach_seller_guide') in ('true', '1', True)
 
-    digits = ''.join(c for c in raw_phone if c.isdigit())
-    if len(digits) < 10:
-        return JsonResponse({'status': 'error', 'message': 'Please provide a valid 10-digit mobile number.'}, status=400)
-
-    clean_10 = digits[-10:]
+    clean_10 = normalize_indian_phone_10(raw_phone)
+    if not is_valid_10_digit_phone(clean_10):
+        return JsonResponse({'status': 'error', 'message': 'Please provide a valid 10-digit mobile number (without 0 or 91).'}, status=400)
 
     # Check if customer already exists
-    customer = Customer.objects.filter(
-        Q(phone=clean_10) | Q(whatsapp_number=clean_10) |
-        Q(phone__endswith=clean_10) | Q(whatsapp_number__endswith=clean_10)
-    ).first()
+    customer = find_customer_by_phone(clean_10)
 
     is_new = False
     if not customer:
@@ -7936,4 +7945,31 @@ def processed_product_images_api(request):
     resp = JsonResponse({'status': 'success', 'count': len(available), 'images': available})
     resp['Access-Control-Allow-Origin'] = '*'
     return resp
+
+
+@login_required
+def check_customer_duplicate_admin(request):
+    """
+    Checks if a customer/lead with the given 10-digit mobile number already exists in CRM.
+    Returns profile metadata plus all employees' CallLog remarks and notes.
+    """
+    from core.services.phone_utils import (
+        normalize_indian_phone_10,
+        is_valid_10_digit_phone,
+        find_customer_by_phone,
+        build_duplicate_customer_payload,
+    )
+    phone_query = request.GET.get('phone', '').strip()
+    phone10 = normalize_indian_phone_10(phone_query)
+    if not is_valid_10_digit_phone(phone10):
+        return JsonResponse({'exists': False})
+
+    existing = find_customer_by_phone(phone10)
+    if not existing:
+        return JsonResponse({'exists': False})
+
+    return JsonResponse({
+        'exists': True,
+        'customer': build_duplicate_customer_payload(existing, portal='admin'),
+    })
 

@@ -279,22 +279,26 @@ class SendVendorMetaTemplateView(LoginRequiredMixin, View):
                     # Update CRM customer & chat if enabled
                     if auto_register_customer:
                         try:
-                            cust, _ = Customer.objects.get_or_create(
-                                phone=clean_phone,
-                                defaults={
-                                    'first_name': vendor.store_name or 'Vendor',
-                                    'company_name': vendor.store_name or '',
-                                    'customer_type': 'seller' if getattr(vendor, 'party_type', 'SELLER') == 'SELLER' else 'buyer',
-                                    'address': vendor.street_address or '',
-                                    'city': vendor.city or '',
-                                    'state': vendor.state or '',
-                                    'pincode': vendor.pincode or '',
-                                    'assigned_to': request.user if request.user.is_authenticated else None,
-                                    'created_by': request.user if request.user.is_authenticated else None,
-                                    'lead_source': 'vendor_network',
-                                    'whatsapp_number': clean_phone,
-                                }
-                            )
+                            from core.services.phone_utils import normalize_indian_phone_10, find_customer_by_phone
+                            clean_10 = normalize_indian_phone_10(clean_phone) or clean_phone
+                            cust = find_customer_by_phone(clean_10)
+                            if not cust:
+                                cust, _ = Customer.objects.get_or_create(
+                                    phone=clean_10,
+                                    defaults={
+                                        'first_name': vendor.store_name or 'Vendor',
+                                        'company_name': vendor.store_name or '',
+                                        'customer_type': 'seller' if getattr(vendor, 'party_type', 'SELLER') == 'SELLER' else 'buyer',
+                                        'address': vendor.street_address or '',
+                                        'city': vendor.city or '',
+                                        'state': vendor.state or '',
+                                        'pincode': vendor.pincode or '',
+                                        'assigned_to': request.user if request.user.is_authenticated else None,
+                                        'created_by': request.user if request.user.is_authenticated else None,
+                                        'lead_source': 'vendor_network',
+                                        'whatsapp_number': clean_10,
+                                    }
+                                )
                             WhatsAppChat.objects.create(
                                 customer=cust,
                                 message=f"[Meta Template Sent]: {template_name}",
