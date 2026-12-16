@@ -3117,7 +3117,7 @@ def app_user_list(request):
         'catalogue_choices': SellerOnboardingTracker.CATALOGUE_STATUS_CHOICES,
     }
 
-    if request.headers.get('HX-Request') == 'true' and request.headers.get('HX-Target') == 'hostinger-user-table-wrapper':
+    if request.headers.get('HX-Request') == 'true' and request.headers.get('HX-Target') in ('app-user-table-wrapper', 'hostinger-user-table-wrapper'):
         return render(request, 'core/partials/app_user_table.html', context)
 
     return render(request, 'core/app_user_list.html', context)
@@ -3189,7 +3189,7 @@ def app_customer_list(request):
         'query': query,
     }
 
-    if request.headers.get('HX-Request') == 'true' and request.headers.get('HX-Target') == 'hostinger-customer-table-wrapper':
+    if request.headers.get('HX-Request') == 'true' and request.headers.get('HX-Target') in ('app-customer-table-wrapper', 'hostinger-customer-table-wrapper'):
         return render(request, 'core/partials/app_customer_table.html', context)
 
     return render(request, 'core/app_customer_list.html', context)
