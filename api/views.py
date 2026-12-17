@@ -19,7 +19,7 @@ from core.models import Customer, CustomerActivityLog
 from .serializers import (
     CategorySerializer, BrandSerializer, CompanySerializer,
     SliderSerializer, ProductListSerializer, ProductDetailSerializer,
-    format_image_url, parse_multiple_images
+    format_image_url, parse_multiple_images, _to_int, _to_float,
 )
 
 logger = logging.getLogger(__name__)
@@ -110,7 +110,7 @@ def _get_box_packings_map():
     try:
         with connections['hostinger_db'].cursor() as cursor:
             cursor.execute("SELECT id, name FROM box_packings;")
-            return {row[0]: row[1].strip() for row in cursor.fetchall()}
+            return {row[0]: (row[1] or '').strip() for row in cursor.fetchall()}
     except Exception:
         return {}
 
@@ -162,17 +162,20 @@ def _clean_html_description(raw_desc):
 
 
 def _enrich_product_object(p, cats, subcats, brands, attrs_by_prod, shades, pack_map=None, fetch_missing_attrs=False):
-    p.category_name = cats.get(p.category_id, '')
-    p.subcategory_name = subcats.get(p.subcategory_id, '')
-    p.brand_name = brands.get(p.brand_id, '')
+    cat_id = _to_int(p.category_id, 0)
+    sub_id = _to_int(p.subcategory_id, 0)
+    brand_id = _to_int(p.brand_id, 0)
+    p.category_name = cats.get(cat_id, '')
+    p.subcategory_name = subcats.get(sub_id, '')
+    p.brand_name = brands.get(brand_id, '')
 
     prod_attrs = attrs_by_prod.get(str(p.product_id), []) or attrs_by_prod.get(str(p.id), [])
     if not prod_attrs and fetch_missing_attrs:
         prod_attrs = list(ProductAttributes.objects.filter(Q(product_id=str(p.product_id)) | Q(product_id=str(p.id))))
 
     if prod_attrs:
-        prices = [a.price for a in prod_attrs if a.price is not None and a.price > 0]
-        oldprices = [a.oldprice for a in prod_attrs if a.oldprice is not None and a.oldprice > 0]
+        prices = [v for v in (_to_float(a.price, 0.0) for a in prod_attrs) if v > 0]
+        oldprices = [v for v in (_to_float(a.oldprice, 0.0) for a in prod_attrs) if v > 0]
 
         p.price = min(prices) if prices else 0.0
 
@@ -183,6 +186,9 @@ def _enrich_product_object(p, cats, subcats, brands, attrs_by_prod, shades, pack
     else:
         p.price = 0.0
         p.oldprice = 0.0
+
+    if not getattr(p, 'product_id', None):
+        p.product_id = p.id
 
     p.is_top_deal = (p.id % 3 == 0)
     p.is_best_offer = (p.id % 4 == 0)
@@ -204,11 +210,12 @@ def category_list_view(request):
 
         subcats_by_cat = {}
         for sub in subcategories:
-            subcats_by_cat.setdefault(sub.category_id, []).append(sub)
+            subcats_by_cat.setdefault(_to_int(sub.category_id, 0), []).append(sub)
 
         prod_counts = {}
         for cid in Products.objects.filter(status=1).values_list('category_id', flat=True):
-            prod_counts[cid] = prod_counts.get(cid, 0) + 1
+            cid_int = _to_int(cid, 0)
+            prod_counts[cid_int] = prod_counts.get(cid_int, 0) + 1
 
         filtered_categories = []
         for cat in categories:
@@ -219,7 +226,7 @@ def category_list_view(request):
                 continue
             filtered_categories.append(cat)
 
-        filtered_categories.sort(key=lambda c: (c.sequence or 999, -c.product_count))
+        filtered_categories.sort(key=lambda c: (_to_int(getattr(c, 'sequence', None), 999) or 999, -_to_int(c.product_count, 0)))
         serializer = CategorySerializer(filtered_categories, many=True)
         return {'status': 'success', 'data': serializer.data}, status.HTTP_200_OK
 
@@ -375,9 +382,9 @@ def product_list_view(request):
         for p in all_products:
             _enrich_product_object(p, cats, subcats, brands_map, attrs_by_prod, shades, pack_map)
 
-            if min_price and str(min_price).replace('.', '', 1).isdigit() and p.price < float(min_price):
+            if min_price and _to_float(min_price, None) is not None and p.price < _to_float(min_price, 0.0):
                 continue
-            if max_price and str(max_price).replace('.', '', 1).isdigit() and p.price > float(max_price):
+            if max_price and _to_float(max_price, None) is not None and p.price > _to_float(max_price, 0.0):
                 continue
 
             if is_top_deal in ['true', '1', True] and not p.is_top_deal:
@@ -399,8 +406,8 @@ def product_list_view(request):
                     available_sizes.add(s_name)
                 if a.color and str(a.color).isdigit():
                     shade_info = shades.get(int(a.color))
-                    if shade_info:
-                        available_colors.add(shade_info['name'])
+                    if shade_info and shade_info.get('name'):
+                        available_colors.add(str(shade_info['name']))
 
         if sort_by == 'price_low_high':
             enriched_products.sort(key=lambda x: x.price)
@@ -491,8 +498,8 @@ def product_detail_view(request, slug):
                 }
 
             s_name = _resolve_size_name(a.quantity, pack_map)
-            price_val = a.price or 0.0
-            oldprice_val = a.oldprice or 0.0
+            price_val = _to_float(a.price, 0.0)
+            oldprice_val = _to_float(a.oldprice, 0.0)
 
             if oldprice_val <= price_val:
                 oldprice_val = round(price_val * 1.25, 2)
