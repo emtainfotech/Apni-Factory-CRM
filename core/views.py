@@ -2027,16 +2027,17 @@ def order_detail(request, order_id):
             item.brand_obj = None
             item.category_obj = None
 
-    order_tracks = OrderTracks.objects.filter(order_id=order_id).order_by('-created_at')
-    order_statuses = OrderStatus.objects.filter(order_id=order_id).order_by('-created_at')
+    from core.services.hostinger_utils import fetch_order_tracks_safe
+    order_tracks = fetch_order_tracks_safe(order_id)
+    order_statuses = _safe_hostinger_query(lambda: list(OrderStatus.objects.filter(order_id=order_id).order_by('-created_at')), [])
     
     # Get customer info from Application DB
-    h_user = get_object_or_404(HostingerUser, pk=order.user_id)
-    h_company = AppCompanies.objects.filter(user_id=order.user_id).first()
+    h_user = _safe_hostinger_query(lambda: HostingerUser.objects.filter(pk=order.user_id).first(), None)
+    h_company = _safe_hostinger_query(lambda: AppCompanies.objects.filter(user_id=order.user_id).first(), None)
     
     # Get latest status for banner
-    latest_status = order_statuses.first() if order_statuses.exists() else None
-    latest_track = order_tracks.first() if order_tracks.exists() else None
+    latest_status = order_statuses[0] if order_statuses else None
+    latest_track = order_tracks[0] if order_tracks else None
     
     # Calculate totals if not present
     total_qty = 0

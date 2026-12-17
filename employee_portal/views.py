@@ -1555,12 +1555,16 @@ def order_detail(request, order_id):
             item.product_obj = product
             item.product_image = f"{IMAGE_PREFIX}{product.image}" if product.image else None
             
-    order_tracks = HostingerOrderTrack.objects.using('hostinger_db').filter(order_id=order_id).order_by('-created_at')
-    order_statuses = HostingerOrderStatus.objects.using('hostinger_db').filter(order_id=order_id).order_by('-created_at')
+    from core.services.hostinger_utils import fetch_order_tracks_safe
+    order_tracks = fetch_order_tracks_safe(order_id)
+    try:
+        order_statuses = list(HostingerOrderStatus.objects.using('hostinger_db').filter(order_id=order_id).order_by('-created_at'))
+    except Exception:
+        order_statuses = []
     
     # Dynamic logistics timeline
-    latest_status = order_statuses.first() if order_statuses.exists() else None
-    latest_track = order_tracks.first() if order_tracks.exists() else None
+    latest_status = order_statuses[0] if order_statuses else None
+    latest_track = order_tracks[0] if order_tracks else None
     
     # Parse addresses & taxes
     address_data = None
