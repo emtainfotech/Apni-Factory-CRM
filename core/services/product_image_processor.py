@@ -12,7 +12,7 @@ from django.core.cache import cache
 
 logger = logging.getLogger(__name__)
 
-IMAGE_PREFIX = "https://panel.apnifactory.co.in/storage/app/public/"
+IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
 CACHE_STATUS_KEY = "crm_product_image_sync_status"
 
 _REMBG_SESSION = None

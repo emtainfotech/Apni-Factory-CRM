@@ -32,7 +32,7 @@ We are delighted to invite you to join Apni Factory as a Seller/Vendor and showc
 To complete your Seller Registration & Verification, kindly keep the following documents/details ready:
 
 🔗 *Complete Seller Registration Here:*
-https://panel.apnifactory.co.in/register
+https://portal.apnifactory.co.in/register
 
 Once you have completed the registration, please share the required documents/details with our team for verification and onboarding.
 

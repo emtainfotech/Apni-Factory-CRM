@@ -1538,7 +1538,7 @@ def order_detail(request, order_id):
             
     # Gather remote details
     order_details = HostingerOrderDetail.objects.using('hostinger_db').filter(order_id=order_id)
-    IMAGE_PREFIX = "https://panel.apnifactory.co.in/storage/app/public/"
+    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
     
     for item in order_details:
         if item.attribute:

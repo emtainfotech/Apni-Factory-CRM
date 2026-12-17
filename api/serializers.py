@@ -2,7 +2,7 @@ from rest_framework import serializers
 from django.utils.text import slugify
 import json
 
-IMAGE_PREFIX = "https://panel.apnifactory.co.in/storage/app/public/"
+IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
 
 
 def _to_int(val, default=0):

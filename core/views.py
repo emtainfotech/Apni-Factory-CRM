@@ -1945,7 +1945,7 @@ def product_list(request):
     # Fetch distinct brand names to avoid duplicates in dropdown
     brands_names = Brands.objects.values_list('name', flat=True).distinct().order_by('name')
     
-    IMAGE_PREFIX = "https://panel.apnifactory.co.in/storage/app/public/"
+    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
     
     from .services.product_image_processor import get_clean_png_name
 
@@ -1991,7 +1991,7 @@ def order_detail(request, order_id):
     order_details = Orderdetail.objects.filter(order_id=order_id)
     
     # Prefix for images
-    IMAGE_PREFIX = "https://panel.apnifactory.co.in/storage/app/public/"
+    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
 
     # Parse attributes and fetch product details for each order item
     for item in order_details:
@@ -3445,7 +3445,7 @@ def banner_list(request):
     banners = paginator.get_page(page_number)
     
     # Prefix for images/files
-    IMAGE_PREFIX = "https://panel.apnifactory.co.in/storage/app/public/"
+    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
     
     for banner in banners:
         banner.image_url = f"{IMAGE_PREFIX}{banner.file}" if banner.file else None
@@ -3474,7 +3474,7 @@ def slider_list(request):
     sliders = paginator.get_page(page_number)
     
     # Prefix for images
-    IMAGE_PREFIX = "https://panel.apnifactory.co.in/storage/app/public/"
+    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
     
     for slider in sliders:
         slider.image_url = f"{IMAGE_PREFIX}{slider.image}" if slider.image else None
@@ -3562,7 +3562,7 @@ def app_category_list(request):
     main_categories = MainCategories.objects.all().order_by('sequence')
     
     # Prefix for images
-    IMAGE_PREFIX = "https://panel.apnifactory.co.in/storage/app/public/"
+    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
     
     for item in main_categories:
         item.image_url = f"{IMAGE_PREFIX}{item.image}" if item.image else None
@@ -3581,7 +3581,7 @@ def app_category_detail(request, main_category_id):
     categories = Categories.objects.filter(maincategory_id=main_category_id).order_by('sequence')
     
     # Prefix for images
-    IMAGE_PREFIX = "https://panel.apnifactory.co.in/storage/app/public/"
+    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
     
     for item in categories:
         item.image_url = f"{IMAGE_PREFIX}{item.image}" if item.image else None
@@ -3603,7 +3603,7 @@ def app_subcategory_list(request, category_id):
     sub_categories = SubCategories.objects.filter(category_id=category_id).order_by('name')
     
     # Prefix for images
-    IMAGE_PREFIX = "https://panel.apnifactory.co.in/storage/app/public/"
+    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
     
     for item in sub_categories:
         item.image_url = f"{IMAGE_PREFIX}{item.image}" if item.image else None
@@ -3624,7 +3624,7 @@ def app_brand_list(request):
     brands = AppBrands.objects.all().order_by('name')
     
     # Prefix for images
-    IMAGE_PREFIX = "https://panel.apnifactory.co.in/storage/app/public/"
+    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
     
     for brand in brands:
         brand.image_url = f"{IMAGE_PREFIX}{brand.image}" if brand.image else None
@@ -6870,7 +6870,7 @@ def get_shade_image_url(image_field):
     if os.path.exists(local_path):
         return f"{settings.MEDIA_URL}{image_str.lstrip('/')}"
 
-    IMAGE_PREFIX = "https://panel.apnifactory.co.in/storage/app/public/"
+    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
     return f"{IMAGE_PREFIX}{image_str.lstrip('/')}"
 
 
