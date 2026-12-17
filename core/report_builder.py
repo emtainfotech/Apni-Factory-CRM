@@ -141,7 +141,10 @@ def build_dashboard_report(start_date, end_date, label="Today"):
             total_sellers  = HostingerUser.objects.count()
             total_buyers   = HostingerCustomer.objects.count()
             total_products = Products.objects.count()
-            total_tickets  = Tickets.objects.count()
+            try:
+                total_tickets  = Tickets.objects.count()
+            except Exception:
+                total_tickets  = 0
             total_companies= Companies.objects.count()
 
             # Order status breakdown

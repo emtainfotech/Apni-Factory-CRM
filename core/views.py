@@ -107,6 +107,14 @@ def employee_map(request):
         
     return render(request, 'core/employee_map.html', {'locations': locations})
 
+def _safe_hostinger_query(fn, default=0):
+    """Safely run a hostinger_db query when optional/legacy tables may be absent in a new DB."""
+    try:
+        return fn()
+    except Exception:
+        return default
+
+
 @login_required
 @user_passes_test(is_admin)
 def admin_dashboard(request):
@@ -118,51 +126,56 @@ def admin_dashboard(request):
     total_employees = User.objects.exclude(Q(role='admin') | Q(is_superuser=True)).count()
     
     # Remote E-commerce Counts & Sales (synced dynamically from hostinger_db)
-    total_hostinger_users = HostingerUser.objects.count()
-    total_hostinger_customers = HostingerCustomer.objects.count()
-    total_orders = Orders.objects.count()
-    total_products = Products.objects.count()
-    total_tickets = Tickets.objects.count()
-    total_companies = Companies.objects.count()
-    total_brands = Brands.objects.count()
+    total_hostinger_users = _safe_hostinger_query(lambda: HostingerUser.objects.count(), 0)
+    total_hostinger_customers = _safe_hostinger_query(lambda: HostingerCustomer.objects.count(), 0)
+    total_orders = _safe_hostinger_query(lambda: Orders.objects.count(), 0)
+    total_products = _safe_hostinger_query(lambda: Products.objects.count(), 0)
+    total_tickets = _safe_hostinger_query(lambda: Tickets.objects.count(), 0)
+    total_companies = _safe_hostinger_query(lambda: Companies.objects.count(), 0)
+    total_brands = _safe_hostinger_query(lambda: Brands.objects.count(), 0)
     
     # Calculate Total E-commerce Business Sales Volume
-    total_sales = Orders.objects.aggregate(total=Sum('grandtotal'))['total'] or 0
-    recent_orders = Orders.objects.all().order_by('-created_at')[:10]
+    total_sales = _safe_hostinger_query(lambda: Orders.objects.aggregate(total=Sum('grandtotal'))['total'] or 0, 0)
+    recent_orders = _safe_hostinger_query(lambda: list(Orders.objects.all().order_by('-created_at')[:10]), [])
     
     # 1. Orders status counts
     from django.db.models import Subquery, OuterRef
-    latest_status_subquery = OrderStatus.objects.filter(
-        order_id=OuterRef('id')
-    ).order_by('-created_at', '-id').values('status')[:1]
+    try:
+        latest_status_subquery = OrderStatus.objects.filter(
+            order_id=OuterRef('id')
+        ).order_by('-created_at', '-id').values('status')[:1]
 
-    orders_annotated = Orders.objects.all().annotate(
-        latest_status=Subquery(latest_status_subquery)
-    )
+        orders_annotated = Orders.objects.all().annotate(
+            latest_status=Subquery(latest_status_subquery)
+        )
 
-    # Active orders (not delivered, cancelled, returned)
-    active_orders_count = orders_annotated.exclude(
-        latest_status__in=['Delivered', 'Cancelled', 'Returned']
-    ).count()
+        # Active orders (not delivered, cancelled, returned)
+        active_orders_count = orders_annotated.exclude(
+            latest_status__in=['Delivered', 'Cancelled', 'Returned']
+        ).count()
 
-    # Pending orders (status contains pending)
-    pending_orders_count = orders_annotated.filter(
-        latest_status__icontains='pending'
-    ).count()
+        # Pending orders (status contains pending)
+        pending_orders_count = orders_annotated.filter(
+            latest_status__icontains='pending'
+        ).count()
 
-    # Returned orders (status contains return)
-    returned_orders_count = orders_annotated.filter(
-        latest_status__icontains='return'
-    ).count()
+        # Returned orders (status contains return)
+        returned_orders_count = orders_annotated.filter(
+            latest_status__icontains='return'
+        ).count()
+    except Exception:
+        active_orders_count = 0
+        pending_orders_count = 0
+        returned_orders_count = 0
 
-    # Credit/Debit transactions count (Credits table)
-    credit_debit_count = Credits.objects.count()
+    # Credit/Debit transactions count (Credits table - optional in newer DB schemas)
+    credit_debit_count = _safe_hostinger_query(lambda: Credits.objects.count(), 0)
 
     # PayU Details count (Wallet table count)
-    payu_details_count = Wallet.objects.count()
+    payu_details_count = _safe_hostinger_query(lambda: Wallet.objects.count(), 0)
 
     # Advertisement count (Advertisements table)
-    total_advertisements = Advertisements.objects.count()
+    total_advertisements = _safe_hostinger_query(lambda: Advertisements.objects.count(), 0)
 
     # Ad Invoices count (Invoices with "marketing" in items)
     ad_invoices_count = InvoiceItem.objects.filter(
@@ -296,7 +309,7 @@ def admin_dashboard(request):
         'payu_details_count': payu_details_count,
         'total_advertisements': total_advertisements,
         'ad_invoices_count': ad_invoices_count,
-        'total_shade_cards': ShadeCards.objects.count(),
+        'total_shade_cards': _safe_hostinger_query(lambda: ShadeCards.objects.count(), 0),
         'total_leads': total_leads,
         'scheduled_appointments_count': ScheduledAppointment.objects.count(),
     }
@@ -305,16 +318,16 @@ def admin_dashboard(request):
     recent_invoices = Invoice.objects.all().select_related('customer').order_by('-created_at')[:5]
 
     # Optimize recent support tickets and map their user details
-    recent_tickets = Tickets.objects.all().order_by('-created_at')[:5]
+    recent_tickets = _safe_hostinger_query(lambda: list(Tickets.objects.all().order_by('-created_at')[:5]), [])
     ticket_user_ids = [t.user_id for t in recent_tickets if t.user_id]
     users_map = {}
     if ticket_user_ids:
         # Search in HostingerUser (Sellers)
-        sellers = HostingerUser.objects.filter(id__in=ticket_user_ids)
+        sellers = _safe_hostinger_query(lambda: list(HostingerUser.objects.filter(id__in=ticket_user_ids)), [])
         for s in sellers:
             users_map[s.id] = f"{s.name} (Seller)"
         # Search in HostingerCustomer (Buyers)
-        buyers = HostingerCustomer.objects.filter(id__in=ticket_user_ids)
+        buyers = _safe_hostinger_query(lambda: list(HostingerCustomer.objects.filter(id__in=ticket_user_ids)), [])
         for b in buyers:
             users_map[b.id] = f"{b.name} (Buyer)"
     
@@ -3395,17 +3408,17 @@ def app_user_detail(request, user_id):
     context = {
         'h_user': h_user,
         'companies': companies,
-        'brands': Brands.objects.filter(user_id=user_id),
-        'products': Products.objects.filter(user_id=user_id),
-        'orders': Orders.objects.filter(user_id=user_id),
-        'wallet': Wallet.objects.filter(user_id=user_id),
-        'credits': Credits.objects.filter(user_id=user_id),
-        'faqs': Faqs.objects.filter(user_id=user_id),
-        'pages': Pages.objects.filter(user_id=user_id),
-        'tickets': Tickets.objects.filter(user_id=user_id),
-        'shade_cards': ShadeCards.objects.filter(user_id=user_id),
-        'advertisements': Advertisements.objects.filter(user_id=user_id),
-        'bank_details': BankDetails.objects.filter(user_id=user_id),
+        'brands': _safe_hostinger_query(lambda: list(Brands.objects.filter(user_id=user_id)), []),
+        'products': _safe_hostinger_query(lambda: list(Products.objects.filter(user_id=user_id)), []),
+        'orders': _safe_hostinger_query(lambda: list(Orders.objects.filter(user_id=user_id)), []),
+        'wallet': _safe_hostinger_query(lambda: list(Wallet.objects.filter(user_id=user_id)), []),
+        'credits': _safe_hostinger_query(lambda: list(Credits.objects.filter(user_id=user_id)), []),
+        'faqs': _safe_hostinger_query(lambda: list(Faqs.objects.filter(user_id=user_id)), []),
+        'pages': _safe_hostinger_query(lambda: list(Pages.objects.filter(user_id=user_id)), []),
+        'tickets': _safe_hostinger_query(lambda: list(Tickets.objects.filter(user_id=user_id)), []),
+        'shade_cards': _safe_hostinger_query(lambda: list(ShadeCards.objects.filter(user_id=user_id)), []),
+        'advertisements': _safe_hostinger_query(lambda: list(Advertisements.objects.filter(user_id=user_id)), []),
+        'bank_details': _safe_hostinger_query(lambda: list(BankDetails.objects.filter(user_id=user_id)), []),
         'crm_customer': crm_customer,
         'tracker': tracker,
         'seller_details': seller_details,
@@ -3638,7 +3651,7 @@ def app_company_list(request):
 @user_passes_test(is_admin)
 def app_ticket_list(request):
     """View to show all support tickets."""
-    tickets = AppTickets.objects.all().order_by('-created_at')
+    tickets = _safe_hostinger_query(lambda: list(AppTickets.objects.all().order_by('-created_at')), [])
     
     context = {
         'tickets': tickets,
@@ -3650,7 +3663,7 @@ def app_ticket_list(request):
 @user_passes_test(is_admin)
 def app_wallet_transactions(request):
     """View to show all wallet transactions."""
-    transactions = AppWallet.objects.all().order_by('-created_at')
+    transactions = _safe_hostinger_query(lambda: list(AppWallet.objects.all().order_by('-created_at')), [])
     
     context = {
         'transactions': transactions,
@@ -3662,7 +3675,7 @@ def app_wallet_transactions(request):
 @user_passes_test(is_admin)
 def app_faq_list(request):
     """View to show all FAQs."""
-    faqs = AppFaqs.objects.all().order_by('-created_at')
+    faqs = _safe_hostinger_query(lambda: list(AppFaqs.objects.all().order_by('-created_at')), [])
     
     context = {
         'faqs': faqs,
