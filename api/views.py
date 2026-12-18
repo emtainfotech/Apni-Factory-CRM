@@ -19,7 +19,7 @@ from core.models import Customer, CustomerActivityLog
 from .serializers import (
     CategorySerializer, BrandSerializer, CompanySerializer,
     SliderSerializer, ProductListSerializer, ProductDetailSerializer,
-    format_image_url, parse_multiple_images, _to_int, _to_float,
+    format_image_url, parse_multiple_images, _to_int, _to_float, _to_status_int,
 )
 
 logger = logging.getLogger(__name__)
@@ -115,17 +115,113 @@ def _get_box_packings_map():
         return {}
 
 
-def _build_product_lookup_maps():
-    cache_key = 'crm_api_lookup_maps_v2'
+def _is_active_company_visibility_enabled():
+    return True
+
+
+def _get_active_company_visibility():
+    """
+    Computes active/inactive company, owner user, and brand sets so any company
+    deactivated from the admin panel automatically hides its brands and products.
+    """
+    cache_key = 'crm_api_company_visibility_v1'
     stale_key = f'{cache_key}:stale'
     cached = cache.get(cache_key)
     if cached is not None:
         return cached
 
     try:
+        all_companies = list(Companies.objects.all())
+        active_company_ids = set()
+        inactive_company_ids = set()
+        active_user_ids = set()
+        inactive_user_ids = set()
+
+        for comp in all_companies:
+            is_active = (_to_status_int(getattr(comp, 'status', 0), 0) == 1)
+            uid = _to_int(getattr(comp, 'user_id', None), 0)
+            if is_active:
+                active_company_ids.add(comp.id)
+                if uid > 0:
+                    active_user_ids.add(uid)
+            else:
+                inactive_company_ids.add(comp.id)
+                if uid > 0:
+                    inactive_user_ids.add(uid)
+
+        inactive_only_user_ids = inactive_user_ids - active_user_ids
+
+        all_brands = list(Brands.objects.all())
+        active_brand_ids = set()
+        inactive_brand_ids = set()
+        for b in all_brands:
+            b_active = (_to_status_int(getattr(b, 'status', 0), 0) == 1)
+            cid = _to_int(getattr(b, 'company_id', None), 0)
+            uid = _to_int(getattr(b, 'user_id', None), 0)
+            comp_inactive = (
+                (cid in inactive_company_ids)
+                or (cid > 0 and active_company_ids and cid not in active_company_ids)
+                or (uid > 0 and uid in inactive_only_user_ids)
+            )
+            if b_active and not comp_inactive:
+                active_brand_ids.add(b.id)
+            else:
+                inactive_brand_ids.add(b.id)
+
+        vis = (
+            active_company_ids,
+            inactive_company_ids,
+            inactive_only_user_ids,
+            inactive_brand_ids,
+            active_brand_ids,
+        )
+        cache.set(cache_key, vis, 60)
+        cache.set(stale_key, vis, _STALE_TTL_SECONDS)
+        return vis
+    except (OperationalError, InterfaceError) as exc:
+        _trigger_db_cooldown(exc)
+        stale = cache.get(stale_key)
+        if stale is not None:
+            return stale
+        raise
+    except Exception:
+        stale = cache.get(stale_key)
+        if stale is not None:
+            return stale
+        return (set(), set(), set(), set(), set())
+
+
+def _filter_active_products_queryset(queryset, inactive_brand_ids, inactive_only_user_ids):
+    if inactive_brand_ids:
+        queryset = queryset.exclude(brand_id__in=list(inactive_brand_ids))
+    if inactive_only_user_ids:
+        queryset = queryset.exclude(user_id__in=list(inactive_only_user_ids))
+    return queryset
+
+
+def _is_product_company_active(product, inactive_brand_ids, inactive_only_user_ids):
+    if _to_int(getattr(product, 'brand_id', None), 0) in inactive_brand_ids:
+        return False
+    if _to_int(getattr(product, 'user_id', None), 0) in inactive_only_user_ids:
+        return False
+    return True
+
+
+def _build_product_lookup_maps():
+    cache_key = 'crm_api_lookup_maps_v3'
+    stale_key = f'{cache_key}:stale'
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    try:
+        _, _, _, inactive_brand_ids, _ = _get_active_company_visibility()
         cats = {c.id: c.name for c in Categories.objects.all()}
         subcats = {s.id: s.name for s in SubCategories.objects.all()}
-        brands = {b.id: b.name for b in Brands.objects.all()}
+        brands = {
+            b.id: b.name for b in Brands.objects.all()
+            if b.id not in inactive_brand_ids and _to_status_int(getattr(b, 'status', 1), 1) == 1
+        }
         shades = {
             s.id: {'name': s.name, 'hex': s.hexcode or '#ffffff', 'image': format_image_url(s.image)}
             for s in ShadeCards.objects.all()
@@ -202,9 +298,10 @@ def _enrich_product_object(p, cats, subcats, brands, attrs_by_prod, shades, pack
 @permission_classes([AllowAny])
 def category_list_view(request):
     only_with_products = request.GET.get('only_with_products', 'true').lower() in ['true', '1', 'yes']
-    cache_key = f"crm_api_categories_v2_{only_with_products}"
+    cache_key = f"crm_api_categories_v3_{only_with_products}"
 
     def _build():
+        _, _, inactive_only_user_ids, inactive_brand_ids, _ = _get_active_company_visibility()
         categories = list(Categories.objects.filter(status=1).order_by('sequence', 'id'))
         subcategories = list(SubCategories.objects.filter(status=1).order_by('id'))
 
@@ -213,8 +310,15 @@ def category_list_view(request):
             subcats_by_cat.setdefault(_to_int(sub.category_id, 0), []).append(sub)
 
         prod_counts = {}
-        for cid in Products.objects.filter(status=1).values_list('category_id', flat=True):
-            cid_int = _to_int(cid, 0)
+        prod_qs = _filter_active_products_queryset(
+            Products.objects.filter(status=1),
+            inactive_brand_ids,
+            inactive_only_user_ids,
+        )
+        for p in prod_qs:
+            if not _is_product_company_active(p, inactive_brand_ids, inactive_only_user_ids):
+                continue
+            cid_int = _to_int(getattr(p, 'category_id', None), 0)
             prod_counts[cid_int] = prod_counts.get(cid_int, 0) + 1
 
         filtered_categories = []
@@ -230,29 +334,38 @@ def category_list_view(request):
         serializer = CategorySerializer(filtered_categories, many=True)
         return {'status': 'success', 'data': serializer.data}, status.HTTP_200_OK
 
-    return _execute_cached_endpoint(request, cache_key, 600, _build)
+    return _execute_cached_endpoint(request, cache_key, 120, _build)
 
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def brand_list_view(request):
-    cache_key = "crm_api_brands_v2"
+    cache_key = "crm_api_brands_v3"
 
     def _build():
-        brands = Brands.objects.filter(status=1).order_by('name')
+        _, inactive_company_ids, inactive_only_user_ids, inactive_brand_ids, _ = _get_active_company_visibility()
+        brands_qs = Brands.objects.filter(status=1).order_by('name')
+        if inactive_brand_ids:
+            brands_qs = brands_qs.exclude(id__in=list(inactive_brand_ids))
+        brands = [
+            b for b in brands_qs
+            if _to_int(getattr(b, 'company_id', None), 0) not in inactive_company_ids
+            and _to_int(getattr(b, 'user_id', None), 0) not in inactive_only_user_ids
+            and b.id not in inactive_brand_ids
+        ]
         serializer = BrandSerializer(brands, many=True)
         return {'status': 'success', 'data': serializer.data}, status.HTTP_200_OK
 
-    return _execute_cached_endpoint(request, cache_key, 600, _build)
+    return _execute_cached_endpoint(request, cache_key, 120, _build)
 
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def company_list_view(request):
-    cache_key = "crm_api_companies_v1"
+    cache_key = "crm_api_companies_v2"
 
     def _build():
-        qs = Companies.objects.filter(status=1).order_by('-id')
+        qs = [c for c in Companies.objects.filter(status=1).order_by('-id') if _to_status_int(getattr(c, 'status', 0), 0) == 1]
         with_logo = []
         without_logo = []
         seen_names = set()
@@ -270,23 +383,26 @@ def company_list_view(request):
         serializer = CompanySerializer(companies, many=True)
         return {'status': 'success', 'data': serializer.data}, status.HTTP_200_OK
 
-    return _execute_cached_endpoint(request, cache_key, 600, _build)
+    return _execute_cached_endpoint(request, cache_key, 120, _build)
 
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def slider_list_view(request):
     screen = request.GET.get('screen', 'home').strip()
-    cache_key = f"crm_api_sliders_v2_{hashlib.md5(screen.encode('utf-8')).hexdigest()}"
+    cache_key = f"crm_api_sliders_v3_{hashlib.md5(screen.encode('utf-8')).hexdigest()}"
 
     def _build():
+        _, inactive_company_ids, _, _, _ = _get_active_company_visibility()
         sliders = Sliders.objects.filter(status=1).order_by('-id')
         if screen:
             sliders = sliders.filter(Q(screen__icontains=screen) | Q(screen=''))
+        if inactive_company_ids:
+            sliders = sliders.exclude(company_id__in=list(inactive_company_ids))
         serializer = SliderSerializer(sliders, many=True)
         return {'status': 'success', 'data': serializer.data}, status.HTTP_200_OK
 
-    return _execute_cached_endpoint(request, cache_key, 600, _build)
+    return _execute_cached_endpoint(request, cache_key, 120, _build)
 
 
 @api_view(['GET'])
@@ -320,14 +436,19 @@ def product_list_view(request):
         f"q={q_param}|minp={min_price}|maxp={max_price}|deal={is_top_deal}|offer={is_best_offer}|"
         f"sort={sort_by}|page={page}|ps={page_size}|all={all_param}"
     )
-    cache_key = f"crm_api_products_v2_{hashlib.md5(key_raw.encode('utf-8')).hexdigest()}"
+    cache_key = f"crm_api_products_v3_{hashlib.md5(key_raw.encode('utf-8')).hexdigest()}"
 
     def _build():
+        _, _, inactive_only_user_ids, inactive_brand_ids, _ = _get_active_company_visibility()
         cats, subcats, brands_map, shades, pack_map = _build_product_lookup_maps()
         cat_slug_to_id = {slugify(name): cid for cid, name in cats.items()}
         subcat_slug_to_id = {slugify(name): sid for sid, name in subcats.items()}
 
-        queryset = Products.objects.filter(status=1)
+        queryset = _filter_active_products_queryset(
+            Products.objects.filter(status=1),
+            inactive_brand_ids,
+            inactive_only_user_ids,
+        )
 
         if category_param:
             if category_param.isdigit():
@@ -370,7 +491,10 @@ def product_list_view(request):
                 Q(brand_id__in=matching_brand_ids)
             )
 
-        all_products = list(queryset)
+        all_products = [
+            p for p in queryset
+            if _is_product_company_active(p, inactive_brand_ids, inactive_only_user_ids)
+        ]
 
         prod_ids_str = [str(p.product_id) for p in all_products] + [str(p.id) for p in all_products]
         all_attrs = list(ProductAttributes.objects.filter(product_id__in=prod_ids_str))
@@ -443,15 +567,16 @@ def product_list_view(request):
         }
         return payload, status.HTTP_200_OK
 
-    return _execute_cached_endpoint(request, cache_key, 300, _build)
+    return _execute_cached_endpoint(request, cache_key, 120, _build)
 
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def product_detail_view(request, slug):
-    cache_key = f"crm_api_product_detail_v2_{hashlib.md5(slug.encode('utf-8')).hexdigest()}"
+    cache_key = f"crm_api_product_detail_v3_{hashlib.md5(slug.encode('utf-8')).hexdigest()}"
 
     def _build():
+        _, _, inactive_only_user_ids, inactive_brand_ids, _ = _get_active_company_visibility()
         cats, subcats, brands_map, shades, pack_map = _build_product_lookup_maps()
 
         product = None
@@ -462,7 +587,7 @@ def product_detail_view(request, slug):
         if not product:
             product = Products.objects.filter(name__iexact=slug.replace('-', ' '), status=1).first()
 
-        if not product:
+        if not product or not _is_product_company_active(product, inactive_brand_ids, inactive_only_user_ids):
             return {'status': 'error', 'message': f'Product not found for slug: {slug}'}, status.HTTP_404_NOT_FOUND
 
         prod_attrs = list(ProductAttributes.objects.filter(Q(product_id=str(product.product_id)) | Q(product_id=str(product.id))))
@@ -519,7 +644,15 @@ def product_detail_view(request, slug):
         product.color_variants = list(color_map.values())
         product.sizes = list(sizes_map.values())
 
-        sim_prods = list(Products.objects.filter(category_id=product.category_id, status=1).exclude(id=product.id)[:6])
+        sim_qs = _filter_active_products_queryset(
+            Products.objects.filter(category_id=product.category_id, status=1).exclude(id=product.id),
+            inactive_brand_ids,
+            inactive_only_user_ids,
+        )
+        sim_prods = [
+            sp for sp in sim_qs[:12]
+            if _is_product_company_active(sp, inactive_brand_ids, inactive_only_user_ids)
+        ][:6]
         if sim_prods:
             sim_ids_str = [str(sp.product_id) for sp in sim_prods] + [str(sp.id) for sp in sim_prods]
             sim_attrs = list(ProductAttributes.objects.filter(product_id__in=sim_ids_str))
@@ -533,7 +666,7 @@ def product_detail_view(request, slug):
         serializer = ProductDetailSerializer(product)
         return {'status': 'success', 'data': serializer.data}, status.HTTP_200_OK
 
-    return _execute_cached_endpoint(request, cache_key, 300, _build)
+    return _execute_cached_endpoint(request, cache_key, 120, _build)
 
 
 @api_view(['GET'])
@@ -543,9 +676,10 @@ def search_suggest_view(request):
     if not q or len(q) < 2:
         return Response({'status': 'success', 'categories': [], 'products': []})
 
-    cache_key = f"crm_api_search_suggest_v2_{hashlib.md5(q.encode('utf-8')).hexdigest()}"
+    cache_key = f"crm_api_search_suggest_v3_{hashlib.md5(q.encode('utf-8')).hexdigest()}"
 
     def _build():
+        _, _, inactive_only_user_ids, inactive_brand_ids, _ = _get_active_company_visibility()
         cats, subcats, brands_map, shades, pack_map = _build_product_lookup_maps()
 
         matched_cats = []
@@ -560,9 +694,17 @@ def search_suggest_view(request):
                 if len(matched_cats) >= 5:
                     break
 
-        matched_prods = list(Products.objects.filter(status=1).filter(
-            Q(name__icontains=q) | Q(title__icontains=q) | Q(slug__icontains=q)
-        )[:6])
+        matched_qs = _filter_active_products_queryset(
+            Products.objects.filter(status=1).filter(
+                Q(name__icontains=q) | Q(title__icontains=q) | Q(slug__icontains=q)
+            ),
+            inactive_brand_ids,
+            inactive_only_user_ids,
+        )
+        matched_prods = [
+            p for p in matched_qs[:12]
+            if _is_product_company_active(p, inactive_brand_ids, inactive_only_user_ids)
+        ][:6]
 
         prod_results = []
         for p in matched_prods:

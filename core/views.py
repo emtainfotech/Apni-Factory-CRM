@@ -3300,6 +3300,7 @@ def app_user_detail(request, user_id):
             company.comission = int(request.POST.get('comission') or 0)
             company.restricted_city = request.POST.get('restricted_city', '')
             company.save()
+            cache.clear()
             messages.success(request, "Company details updated successfully.")
             return redirect('app_user_detail', user_id=user_id)
             
