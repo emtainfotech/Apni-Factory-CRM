@@ -298,10 +298,12 @@ def _enrich_product_object(p, cats, subcats, brands, attrs_by_prod, shades, pack
 @permission_classes([AllowAny])
 def category_list_view(request):
     only_with_products = request.GET.get('only_with_products', 'true').lower() in ['true', '1', 'yes']
-    cache_key = f"crm_api_categories_v4_{only_with_products}"
+    cache_key = f"crm_api_categories_v5_{only_with_products}"
 
     def _build():
+        from hostinger_data.models import MainCategories
         _, _, inactive_only_user_ids, inactive_brand_ids, _ = _get_active_company_visibility()
+        active_main_ids = set(MainCategories.objects.filter(status=1).values_list('id', flat=True))
         categories = list(Categories.objects.filter(status=1).order_by('sequence', 'id'))
         subcategories = list(SubCategories.objects.filter(status=1).order_by('id'))
 
@@ -331,9 +333,12 @@ def category_list_view(request):
 
         filtered_categories = []
         for cat in categories:
+            mid = _to_int(getattr(cat, 'maincategory_id', None), 0)
+            if active_main_ids and mid not in active_main_ids:
+                continue
             p_count = prod_counts.get(cat.id, 0)
             cat.product_count = p_count
-            cat.sample_images = prod_imgs_by_cat.get(cat.id, [])
+            cat.sample_images = prod_imgs_by_cat.get(cat.id, []) if p_count > 0 else []
             cat._prefetched_subcategories = subcats_by_cat.get(cat.id, [])
             if only_with_products and p_count == 0:
                 continue
@@ -445,7 +450,7 @@ def product_list_view(request):
         f"q={q_param}|minp={min_price}|maxp={max_price}|deal={is_top_deal}|offer={is_best_offer}|"
         f"sort={sort_by}|page={page}|ps={page_size}|all={all_param}"
     )
-    cache_key = f"crm_api_products_v3_{hashlib.md5(key_raw.encode('utf-8')).hexdigest()}"
+    cache_key = f"crm_api_products_v4_{hashlib.md5(key_raw.encode('utf-8')).hexdigest()}"
 
     def _build():
         _, _, inactive_only_user_ids, inactive_brand_ids, _ = _get_active_company_visibility()
@@ -460,23 +465,34 @@ def product_list_view(request):
         )
 
         if category_param:
+            cat_slug_norm = slugify(category_param)
             if category_param.isdigit():
                 queryset = queryset.filter(category_id=int(category_param))
             elif category_param in cat_slug_to_id:
                 queryset = queryset.filter(category_id=cat_slug_to_id[category_param])
+            elif cat_slug_norm in cat_slug_to_id:
+                queryset = queryset.filter(category_id=cat_slug_to_id[cat_slug_norm])
             else:
-                matching_cat_ids = [
-                    cid for cid, name in cats.items()
-                    if category_param.lower() in name.lower() or category_param.lower() in slugify(name)
-                ]
-                if matching_cat_ids:
-                    queryset = queryset.filter(category_id__in=matching_cat_ids)
+                from hostinger_data.models import MainCategories
+                main_slug_to_id = {
+                    slugify(getattr(m, 'name', '') or ''): m.id
+                    for m in MainCategories.objects.filter(status=1)
+                }
+                if cat_slug_norm in main_slug_to_id:
+                    queryset = queryset.filter(maincategory_id=main_slug_to_id[cat_slug_norm])
+                else:
+                    queryset = queryset.none()
 
         if subcategory_param and subcategory_param != 'general':
+            sub_slug_norm = slugify(subcategory_param)
             if subcategory_param.isdigit():
                 queryset = queryset.filter(subcategory_id=int(subcategory_param))
             elif subcategory_param in subcat_slug_to_id:
                 queryset = queryset.filter(subcategory_id=subcat_slug_to_id[subcategory_param])
+            elif sub_slug_norm in subcat_slug_to_id:
+                queryset = queryset.filter(subcategory_id=subcat_slug_to_id[sub_slug_norm])
+            else:
+                queryset = queryset.none()
 
         if brand_params:
             brand_ids = []
