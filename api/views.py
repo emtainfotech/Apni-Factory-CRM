@@ -533,10 +533,15 @@ def product_list_view(request):
                     if shade_info and shade_info.get('name'):
                         available_colors.add(str(shade_info['name']))
 
-        if sort_by == 'price_low_high':
+        if sort_by in ('price_low_high', 'price_asc'):
             enriched_products.sort(key=lambda x: x.price)
-        elif sort_by == 'price_high_low':
+        elif sort_by in ('price_high_low', 'price_desc'):
             enriched_products.sort(key=lambda x: x.price, reverse=True)
+        elif sort_by == 'discount':
+            enriched_products.sort(
+                key=lambda x: int(((x.oldprice - x.price) / x.oldprice) * 100) if x.oldprice > x.price else 0,
+                reverse=True,
+            )
         else:
             enriched_products.sort(key=lambda x: x.id, reverse=True)
 
