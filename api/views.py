@@ -298,7 +298,7 @@ def _enrich_product_object(p, cats, subcats, brands, attrs_by_prod, shades, pack
 @permission_classes([AllowAny])
 def category_list_view(request):
     only_with_products = request.GET.get('only_with_products', 'true').lower() in ['true', '1', 'yes']
-    cache_key = f"crm_api_categories_v3_{only_with_products}"
+    cache_key = f"crm_api_categories_v4_{only_with_products}"
 
     def _build():
         _, _, inactive_only_user_ids, inactive_brand_ids, _ = _get_active_company_visibility()
@@ -310,6 +310,7 @@ def category_list_view(request):
             subcats_by_cat.setdefault(_to_int(sub.category_id, 0), []).append(sub)
 
         prod_counts = {}
+        prod_imgs_by_cat = {}
         prod_qs = _filter_active_products_queryset(
             Products.objects.filter(status=1),
             inactive_brand_ids,
@@ -320,11 +321,19 @@ def category_list_view(request):
                 continue
             cid_int = _to_int(getattr(p, 'category_id', None), 0)
             prod_counts[cid_int] = prod_counts.get(cid_int, 0) + 1
+            raw_img = getattr(p, 'image', None)
+            if raw_img:
+                img_url = format_image_url(raw_img)
+                if img_url:
+                    imgs_list = prod_imgs_by_cat.setdefault(cid_int, [])
+                    if img_url not in imgs_list and len(imgs_list) < 10:
+                        imgs_list.append(img_url)
 
         filtered_categories = []
         for cat in categories:
             p_count = prod_counts.get(cat.id, 0)
             cat.product_count = p_count
+            cat.sample_images = prod_imgs_by_cat.get(cat.id, [])
             cat._prefetched_subcategories = subcats_by_cat.get(cat.id, [])
             if only_with_products and p_count == 0:
                 continue

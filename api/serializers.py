@@ -150,6 +150,7 @@ class CategorySerializer(serializers.Serializer):
     sequence = LenientIntegerField(default=0)
     subcategories = serializers.SerializerMethodField()
     product_count = LenientIntegerField(default=0)
+    sample_images = serializers.ListField(child=serializers.CharField(), required=False, default=list)
 
     def get_slug(self, obj):
         return slugify(obj.name or '')
