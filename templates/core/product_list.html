@@ -21,7 +21,7 @@
     <div class="card shadow-sm border-0 mb-4">
         <div class="card-body">
             <form class="row g-3 align-items-center" hx-get="{% url 'product_list' %}" hx-target="#product-table-wrapper" hx-trigger="change, keyup changed delay:500ms" hx-indicator="#product-spinner">
-                <div class="col-md-4">
+                <div class="col-md-3">
                     <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Search Products</label>
                     <div class="search-box position-relative">
                         <input class="form-control rounded-pill ps-5" 
@@ -41,7 +41,7 @@
                         {% endfor %}
                     </select>
                 </div>
-                <div class="col-md-3">
+                <div class="col-md-2">
                     <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Brand</label>
                     <select class="form-select rounded-pill" name="brand">
                         <option value="">All Brands</option>
@@ -50,8 +50,26 @@
                         {% endfor %}
                     </select>
                 </div>
-                <div class="col-md-2 d-flex align-items-end pt-4 justify-content-center">
-                    <div class="spinner-border spinner-border-sm text-primary htmx-indicator" role="status" id="product-spinner"></div>
+                <div class="col-md-2">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Status</label>
+                    <select class="form-select rounded-pill" name="status">
+                        <option value="">All Status</option>
+                        <option value="active" {% if selected_status == 'active' %}selected{% endif %}>Active</option>
+                        <option value="inactive" {% if selected_status == 'inactive' %}selected{% endif %}>Inactive</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Review Bucket</label>
+                    <div class="d-flex align-items-center gap-2">
+                        <select class="form-select rounded-pill" name="approval">
+                            <option value="">All Approvals</option>
+                            <option value="approved" {% if selected_approval == 'approved' %}selected{% endif %}>Approved</option>
+                            <option value="pending_review" {% if selected_approval == 'pending_review' %}selected{% endif %}>Pending Review</option>
+                            <option value="needs_correction" {% if selected_approval == 'needs_correction' %}selected{% endif %}>Needs Correction</option>
+                            <option value="rejected" {% if selected_approval == 'rejected' %}selected{% endif %}>Rejected</option>
+                        </select>
+                        <div class="spinner-border spinner-border-sm text-primary htmx-indicator flex-shrink-0" role="status" id="product-spinner"></div>
+                    </div>
                 </div>
             </form>
         </div>

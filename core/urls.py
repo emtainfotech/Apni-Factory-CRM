@@ -66,6 +66,7 @@ urlpatterns = [
     path('orders/', views.order_list, name='order_list'),
     path('orders/<int:order_id>/', views.order_detail, name='order_detail'),
     path('products/', views.product_list, name='product_list'),
+    path('products/<int:product_id>/', views.product_detail, name='product_detail'),
     path('products/process-images-start/', views.trigger_product_images_sync, name='trigger_product_images_sync'),
     path('products/process-images-status/', views.product_images_sync_status, name='product_images_sync_status'),
     path('products/process-images-reset/', views.reset_product_images_sync, name='reset_product_images_sync'),

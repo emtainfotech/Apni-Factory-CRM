@@ -2,20 +2,22 @@
 <tr class="align-middle">
     <td class="ps-4 py-3">
         <div class="d-flex align-items-center">
-            <div class="avatar avatar-xl me-3 position-relative" style="width: 45px; height: 45px;">
+            <a href="{% url 'product_detail' product.id %}" class="avatar avatar-xl me-3 position-relative text-decoration-none" style="width: 48px; height: 48px;">
                 {% if product.has_processed_image %}
-                <img class="rounded shadow-sm border border-success" src="{{ product.processed_image_url }}" alt="{{ product.name }}" style="object-fit: contain; width: 45px; height: 45px; background: #f8fafc;" onerror="this.src='{{ product.image_url|default:'https://placehold.co/100x100?text=No+Image' }}'"/>
+                <img class="rounded shadow-sm border border-success" src="{{ product.processed_image_url }}" alt="{{ product.name }}" style="object-fit: contain; width: 48px; height: 48px; background: #f8fafc;" onerror="this.src='{{ product.image_url|default:'https://placehold.co/100x100?text=No+Image' }}'"/>
                 <span class="position-absolute bottom-0 end-0 badge rounded-pill bg-success p-1" style="transform: translate(25%, 25%);" title="AI Background Removed & Watermarked"><i class="fas fa-check" style="font-size: 8px;"></i></span>
                 {% elif product.image_url %}
-                <img class="rounded shadow-sm border border-light" src="{{ product.image_url }}" alt="{{ product.name }}" style="object-fit: cover; width: 45px; height: 45px;" onerror="this.src='https://placehold.co/100x100?text=No+Image'"/>
+                <img class="rounded shadow-sm border border-light" src="{{ product.image_url }}" alt="{{ product.name }}" style="object-fit: cover; width: 48px; height: 48px;" onerror="this.src='https://placehold.co/100x100?text=No+Image'"/>
                 {% else %}
-                <div class="avatar avatar-xl d-flex align-items-center justify-content-center bg-primary-subtle text-primary fw-bold rounded shadow-sm border" style="width: 45px; height: 45px;">
+                <div class="avatar avatar-xl d-flex align-items-center justify-content-center bg-primary-subtle text-primary fw-bold rounded shadow-sm border" style="width: 48px; height: 48px;">
                     <span>{{ product.name|slice:":1"|upper }}</span>
                 </div>
                 {% endif %}
-            </div>
+            </a>
             <div>
-                <div class="fw-bold text-primary mb-1 fs-9">{{ product.name }}</div>
+                <a href="{% url 'product_detail' product.id %}" class="fw-bold text-primary mb-1 fs-9 d-block text-decoration-none">
+                    {{ product.name }}
+                </a>
                 <small class="text-body-tertiary d-block fs-10">{{ product.title|truncatechars:45 }}</small>
                 <small class="text-info fs-10 fw-semibold">DB ID: #{{ product.id }}</small>
             </div>
@@ -32,16 +34,30 @@
         </div>
     </td>
     <td>
-        <div class="fw-semibold text-body-emphasis fs-9">
-            <span class="fas fa-user-tie me-1 text-body-tertiary"></span>{{ product.vendor_name }}
+        {% if product.company_name %}
+        <div class="fw-bold text-body-emphasis fs-9">
+            <span class="fas fa-industry me-1 text-body-tertiary"></span>{{ product.company_name }}
         </div>
-        <small class="text-body-tertiary fs-10">User ID: #{{ product.user_id }}</small>
+        {% endif %}
+        <div class="fw-semibold text-body-secondary fs-10">
+            <span class="fas fa-user-tie me-1 text-body-tertiary"></span>{{ product.vendor_name }} <span class="text-body-tertiary">(User #{{ product.user_id }})</span>
+        </div>
     </td>
-    <td class="text-center fw-bold text-body-highlight fs-9">{{ product.hsncode|default:"-" }}</td>
     <td class="text-center">
+        {% if product.min_price > 0 %}
+        <div class="fw-bold text-success fs-9">
+            ₹{{ product.min_price|floatformat:2 }}{% if product.max_price > product.min_price %} – ₹{{ product.max_price|floatformat:2 }}{% endif %}
+        </div>
+        {% else %}
+        <div class="text-body-tertiary fs-10">—</div>
+        {% endif %}
+        <span class="badge badge-phoenix badge-phoenix-secondary fs-11">{{ product.sku_count }} SKUs</span>
+    </td>
+    <td class="text-center">
+        <div class="fw-bold text-body-highlight fs-9 mb-1">{{ product.hsncode|default:"-" }}</div>
         {% if product.has_processed_image %}
         <span class="badge badge-phoenix badge-phoenix-success fs-11" title="Transparent PNG ready">
-            <i class="fas fa-check-circle me-1"></i>Ready
+            <i class="fas fa-check-circle me-1"></i>AI Ready
         </span>
         {% else %}
         <span class="badge badge-phoenix badge-phoenix-warning fs-11" title="Raw image only">
@@ -50,23 +66,29 @@
         {% endif %}
     </td>
     <td class="text-center">
-        {% if product.status == 1 %}
-        <span class="badge badge-phoenix badge-phoenix-success fs-10">Active</span>
-        {% else %}
-        <span class="badge badge-phoenix badge-phoenix-secondary fs-10">Inactive</span>
-        {% endif %}
+        <div class="d-flex flex-column align-items-center gap-1">
+            {% if product.is_active %}
+            <span class="badge badge-phoenix badge-phoenix-success fs-10">Active</span>
+            {% else %}
+            <span class="badge badge-phoenix badge-phoenix-secondary fs-10">Inactive</span>
+            {% endif %}
+            <span class="badge badge-phoenix badge-phoenix-{{ product.approval_color }} fs-11">{{ product.approval_label }}</span>
+        </div>
     </td>
     <td class="text-end pe-4">
         <div class="d-inline-flex align-items-center gap-1">
+            <a href="{% url 'product_detail' product.id %}" class="btn btn-phoenix-primary btn-xs rounded-pill px-2" title="View Product Details & Shade Pricing Matrix">
+                <i class="fas fa-eye me-1"></i>Details
+            </a>
             {% if product.has_processed_image %}
-            <a href="{{ product.processed_image_url }}" target="_blank" class="btn btn-phoenix-info btn-xs" title="View transparent watermarked PNG">
-                <i class="fas fa-eye"></i>
+            <a href="{{ product.processed_image_url }}" target="_blank" class="btn btn-phoenix-info btn-xs" title="Open transparent watermarked PNG">
+                <i class="fas fa-image"></i>
             </a>
             <button type="button" class="btn btn-phoenix-secondary btn-xs" onclick="processProductImage({{ product.id }}, this)" title="Re-process image">
                 <i class="fas fa-redo"></i>
             </button>
             {% else %}
-            <button type="button" class="btn btn-phoenix-primary btn-xs rounded-pill px-2" onclick="processProductImage({{ product.id }}, this)" title="Remove Background & Add Logo">
+            <button type="button" class="btn btn-phoenix-secondary btn-xs rounded-pill px-2" onclick="processProductImage({{ product.id }}, this)" title="Remove Background & Add Logo">
                 <i class="fas fa-magic me-1"></i>Process
             </button>
             {% endif %}

@@ -1,0 +1,743 @@
+{% extends 'core/base.html' %}
+{% load static %}
+
+{% block content %}
+<div class="mb-9">
+    <!-- Top Header & Action Bar -->
+    <div class="row g-3 mb-4 align-items-center justify-content-between">
+        <div class="col">
+            <div class="d-flex align-items-center">
+                <a href="{% url 'product_list' %}" class="btn btn-phoenix-secondary btn-sm me-3">
+                    <i class="fas fa-arrow-left me-1"></i>Back to Products
+                </a>
+                <div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                        <h2 class="mb-0">{{ product.name }}</h2>
+                        {% if is_active %}
+                        <span class="badge badge-phoenix badge-phoenix-success fs-10">Active</span>
+                        {% else %}
+                        <span class="badge badge-phoenix badge-phoenix-secondary fs-10">Inactive</span>
+                        {% endif %}
+                        <span class="badge badge-phoenix badge-phoenix-{{ approval_color }} fs-10">
+                            Review: {{ approval_label }}
+                        </span>
+                        {% if has_gst_included %}
+                        <span class="badge badge-phoenix badge-phoenix-warning fs-10" title="Seller entered GST-inclusive factory price">
+                            <i class="fas fa-percent me-1"></i>GST Included Pricing
+                        </span>
+                        {% endif %}
+                        {% if show_on_home %}
+                        <span class="badge badge-phoenix badge-phoenix-info fs-10">
+                            <i class="fas fa-home me-1"></i>Home Screen Featured
+                        </span>
+                        {% endif %}
+                    </div>
+                    <p class="text-body-tertiary mb-0 fs-9">
+                        {{ product.title|default:"No subtitle" }}
+                        &bull; <span class="fw-semibold text-info">DB ID: #{{ product.id }}</span>
+                        {% if product.slug %}&bull; Slug: <code>{{ product.slug }}</code>{% endif %}
+                        {% if product.updated_at %}&bull; Updated: {{ product.updated_at|date:"d M Y, h:i A" }}{% endif %}
+                    </p>
+                </div>
+            </div>
+        </div>
+        <div class="col-auto d-flex flex-wrap gap-2">
+            {% if can_admin_edit and seller_user %}
+            <a href="{% url 'app_user_detail' product.user_id %}" class="btn btn-phoenix-primary btn-sm">
+                <i class="fas fa-industry me-1"></i>View Seller Profile
+            </a>
+            {% endif %}
+            <button type="button" class="btn btn-phoenix-secondary btn-sm" id="btnProcessDetailImage" onclick="processSingleDetailImage({{ product.id }}, this)">
+                <i class="fas fa-magic me-1"></i>{% if media.has_processed_image %}Re-Process AI PNG{% else %}Generate AI PNG{% endif %}
+            </button>
+        </div>
+    </div>
+
+    <!-- KPI Summary Strip -->
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3 col-xl-2">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-body py-3 px-3">
+                    <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Shade Groups</div>
+                    <div class="fs-6 fw-bolder text-primary mt-1">{{ price_summary.group_count }}</div>
+                    <div class="fs-11 text-body-tertiary">{{ price_summary.shade_count }} shades &bull; {{ price_summary.pack_count }} sizes</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3 col-xl-2">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-body py-3 px-3">
+                    <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Total SKUs</div>
+                    <div class="fs-6 fw-bolder text-body-emphasis mt-1">{{ price_summary.sku_count }}</div>
+                    <div class="fs-11 text-body-tertiary">HSN: {{ product.hsncode|default:"N/A" }}</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3 col-xl-2">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-body py-3 px-3">
+                    <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Factory Price Range</div>
+                    <div class="fs-6 fw-bolder text-body-emphasis mt-1">
+                        {% if price_summary.min_factory_price > 0 %}
+                        ₹{{ price_summary.min_factory_price|floatformat:2 }}
+                        {% else %}—{% endif %}
+                    </div>
+                    <div class="fs-11 text-body-tertiary">
+                        {% if price_summary.max_factory_price > price_summary.min_factory_price %}
+                        up to ₹{{ price_summary.max_factory_price|floatformat:2 }}
+                        {% else %}Ex-Factory{% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3 col-xl-2">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-body py-3 px-3">
+                    <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Display Price Range</div>
+                    <div class="fs-6 fw-bolder text-success mt-1">
+                        {% if price_summary.min_display_price > 0 %}
+                        ₹{{ price_summary.min_display_price|floatformat:2 }}
+                        {% else %}—{% endif %}
+                    </div>
+                    <div class="fs-11 text-body-tertiary">
+                        {% if price_summary.max_display_price > price_summary.min_display_price %}
+                        up to ₹{{ price_summary.max_display_price|floatformat:2 }}
+                        {% else %}App Storefront{% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3 col-xl-2">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-body py-3 px-3">
+                    <div class="fs-10 fw-bold text-uppercase text-body-tertiary">
+                        {% if can_view_commission %}Commission Rate{% else %}GST Tax Rate{% endif %}
+                    </div>
+                    {% if can_view_commission %}
+                    <div class="fs-6 fw-bolder text-info mt-1">+{{ commission_rate|floatformat:2 }}%</div>
+                    <div class="fs-11 text-body-tertiary text-truncate" title="{{ commission_source }}">{{ commission_source }}</div>
+                    {% else %}
+                    <div class="fs-6 fw-bolder text-info mt-1">{{ product.tax|default:"18"|floatformat:0 }}%</div>
+                    <div class="fs-11 text-body-tertiary">GST Applicable</div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3 col-xl-2">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-body py-3 px-3">
+                    <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Paid Sales (All Time)</div>
+                    <div class="fs-6 fw-bolder text-warning mt-1">₹{{ total_paid_revenue|floatformat:2 }}</div>
+                    <div class="fs-11 text-body-tertiary">{{ total_units_sold }} units across {{ paid_order_count|default:recent_paid_orders|length }} orders</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-4 mb-4">
+        <!-- Left: Product Media Gallery -->
+        <div class="col-12 col-xl-4">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-body-tertiary py-3 d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0"><i class="fas fa-images me-2 text-primary"></i>Product Images</h5>
+                    {% if media.has_processed_image %}
+                    <span class="badge badge-phoenix badge-phoenix-success fs-11">AI PNG Ready</span>
+                    {% else %}
+                    <span class="badge badge-phoenix badge-phoenix-warning fs-11">Raw Photo</span>
+                    {% endif %}
+                </div>
+                <div class="card-body">
+                    <div class="border rounded-3 bg-body-subtle p-3 text-center mb-3" style="min-height: 240px; display: flex; align-items: center; justify-content: center;">
+                        {% if media.has_processed_image %}
+                        <a href="{{ media.processed_image_url }}" target="_blank" title="Open full AI transparent PNG">
+                            <img id="detailPrimaryImg" src="{{ media.processed_image_url }}" alt="{{ product.name }}" class="img-fluid rounded" style="max-height: 230px; object-fit: contain;">
+                        </a>
+                        {% elif media.primary_url %}
+                        <a href="{{ media.primary_url }}" target="_blank" title="Open original product image">
+                            <img id="detailPrimaryImg" src="{{ media.primary_url }}" alt="{{ product.name }}" class="img-fluid rounded" style="max-height: 230px; object-fit: contain;" onerror="this.src='https://placehold.co/300x300?text=No+Image'">
+                        </a>
+                        {% else %}
+                        <div class="text-body-tertiary py-5">
+                            <i class="fas fa-box-open fa-3x mb-2 d-block"></i>
+                            No primary image uploaded
+                        </div>
+                        {% endif %}
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        {% if media.primary_url %}
+                        <a href="{{ media.primary_url }}" target="_blank" class="btn btn-phoenix-secondary btn-xs">
+                            <i class="fas fa-external-link-alt me-1"></i>Original Primary
+                        </a>
+                        {% endif %}
+                        {% if media.has_processed_image %}
+                        <a href="{{ media.processed_image_url }}" target="_blank" class="btn btn-phoenix-success btn-xs">
+                            <i class="fas fa-check-circle me-1"></i>AI Processed PNG
+                        </a>
+                        {% endif %}
+                        {% if media.home_url %}
+                        <a href="{{ media.home_url }}" target="_blank" class="btn btn-phoenix-info btn-xs">
+                            <i class="fas fa-home me-1"></i>Home Image
+                        </a>
+                        {% endif %}
+                    </div>
+
+                    {% if media.gallery_urls %}
+                    <div class="border-top border-translucent pt-3">
+                        <div class="fs-10 fw-bold text-uppercase text-body-tertiary mb-2">Gallery Photos ({{ media.gallery_urls|length }})</div>
+                        <div class="d-flex flex-wrap gap-2">
+                            {% for img_url in media.gallery_urls %}
+                            <a href="{{ img_url }}" target="_blank" class="border rounded p-1 bg-white" style="width: 64px; height: 64px; display: flex; align-items: center; justify-content: center;">
+                                <img src="{{ img_url }}" alt="Gallery" style="max-width: 100%; max-height: 100%; object-fit: contain;" onerror="this.style.display='none'">
+                            </a>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+
+        <!-- Right: Core Specifications, Seller Info, Tax & Description -->
+        <div class="col-12 col-xl-8">
+            <div class="card border-0 shadow-sm mb-4">
+                <div class="card-header bg-body-tertiary py-3 d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0"><i class="fas fa-clipboard-list me-2 text-primary"></i>Product Specifications &amp; Ownership</h5>
+                    <span class="badge badge-phoenix badge-phoenix-secondary fs-11">Tax: {{ product.tax|default:"18"|floatformat:0 }}% GST</span>
+                </div>
+                <div class="card-body">
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4">
+                            <div class="p-3 rounded border border-translucent bg-body-subtle h-100">
+                                <div class="fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Category Hierarchy</div>
+                                <div class="fs-9 fw-semibold text-body-emphasis">
+                                    {{ main_category.name|default:"Main Cat N/A" }}
+                                </div>
+                                <div class="fs-9 text-primary fw-bold mt-1">
+                                    &rarr; {{ category.name|default:"Category N/A" }}
+                                </div>
+                                {% if sub_category %}
+                                <div class="fs-10 text-body-secondary mt-1">
+                                    &rarr; {{ sub_category.name }}
+                                </div>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="p-3 rounded border border-translucent bg-body-subtle h-100">
+                                <div class="fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Brand &amp; Trademark</div>
+                                <div class="fs-9 fw-bold text-body-emphasis">
+                                    {{ brand.name|default:"Generic / No Brand" }}
+                                </div>
+                                <div class="mt-1 d-flex align-items-center gap-2">
+                                    <span class="badge badge-phoenix badge-phoenix-{{ brand_tm_color }} fs-11">{{ brand_tm_label }}</span>
+                                    {% if brand.trademarkno %}
+                                    <span class="fs-11 text-body-tertiary">TM: {{ brand.trademarkno }}</span>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="p-3 rounded border border-translucent bg-body-subtle h-100">
+                                <div class="fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Seller Factory &amp; Owner</div>
+                                <div class="fs-9 fw-bold text-body-emphasis">
+                                    {{ company.name|default:"No Company Profile" }}
+                                </div>
+                                <div class="fs-10 text-body-secondary mt-1">
+                                    {{ seller_user.name|default:"Unknown User" }} (#{{ product.user_id }})
+                                </div>
+                                {% if company %}
+                                <div class="mt-1 d-flex flex-wrap gap-1">
+                                    {% if company.gst %}<span class="badge badge-phoenix badge-phoenix-info fs-11">GST: {{ company.gst }}</span>{% endif %}
+                                    {% if not company.allow_purchase %}
+                                    <span class="badge badge-phoenix badge-phoenix-warning fs-11">Demo Mode (Purchase Off)</span>
+                                    {% endif %}
+                                </div>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-sm-4">
+                            <div class="fs-10 fw-bold text-uppercase text-body-tertiary">HSN Code</div>
+                            <div class="fs-9 fw-bold text-body-emphasis">{{ product.hsncode|default:"Not Set" }}</div>
+                        </div>
+                        <div class="col-sm-4">
+                            <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Default Product GST</div>
+                            <div class="fs-9 fw-bold text-body-emphasis">{{ product.tax|default:"18"|floatformat:2 }}%</div>
+                        </div>
+                        <div class="col-sm-4">
+                            <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Created Date</div>
+                            <div class="fs-9 text-body-emphasis">{{ product.created_at|date:"d M Y, h:i A"|default:"-" }}</div>
+                        </div>
+                    </div>
+
+                    <div class="border-top border-translucent pt-3">
+                        <div class="fs-10 fw-bold text-uppercase text-body-tertiary mb-2">Product Description</div>
+                        <div class="p-3 rounded border border-translucent bg-body-emphasis fs-9 text-body-secondary" style="max-height: 220px; overflow-y: auto;">
+                            {% if product.description %}
+                                {{ product.description|linebreaksbr }}
+                            {% else %}
+                                <span class="text-body-tertiary fst-italic">No product description provided.</span>
+                            {% endif %}
+                        </div>
+                    </div>
+
+                    {% if product.correction_notes or product.rejection_reason %}
+                    <div class="alert alert-subtle-warning border-0 mt-3 mb-0">
+                        {% if product.correction_notes %}
+                        <div class="fs-9"><strong>Correction Notes:</strong> {{ product.correction_notes }}</div>
+                        {% endif %}
+                        {% if product.rejection_reason %}
+                        <div class="fs-9 text-danger"><strong>Rejection Reason:</strong> {{ product.rejection_reason }}</div>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Admin Quick Actions (Only visible for Admin role) -->
+            {% if can_admin_edit %}
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-body-tertiary py-3">
+                    <h5 class="mb-0"><i class="fas fa-shield-alt me-2 text-warning"></i>Admin Catalogue Review &amp; Status Controls</h5>
+                </div>
+                <div class="card-body">
+                    <div class="row g-3 align-items-end">
+                        <div class="col-md-3">
+                            <form method="post">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="toggle_status">
+                                <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary d-block">Visibility Status</label>
+                                <button type="submit" class="btn btn-sm w-100 {% if is_active %}btn-phoenix-danger{% else %}btn-phoenix-success{% endif %}">
+                                    <i class="fas fa-power-off me-1"></i>{% if is_active %}Deactivate Product{% else %}Activate Product{% endif %}
+                                </button>
+                            </form>
+                        </div>
+                        <div class="col-md-9">
+                            <form method="post" class="row g-2 align-items-end">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="review_decision">
+                                <div class="col-sm-4">
+                                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Review Bucket Decision</label>
+                                    <select name="approval_status" class="form-select form-select-sm">
+                                        <option value="approved" {% if product.approval_status == 'approved' %}selected{% endif %}>Approve Product</option>
+                                        <option value="pending_review" {% if product.approval_status == 'pending_review' %}selected{% endif %}>Keep Pending Review</option>
+                                        <option value="needs_correction" {% if product.approval_status == 'needs_correction' %}selected{% endif %}>Request Correction</option>
+                                        <option value="rejected" {% if product.approval_status == 'rejected' %}selected{% endif %}>Reject Product</option>
+                                    </select>
+                                </div>
+                                <div class="col-sm-5">
+                                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Review Note / Reason</label>
+                                    <input type="text" name="note" class="form-control form-control-sm" placeholder="Optional for approve, required for correction/reject">
+                                </div>
+                                <div class="col-sm-3">
+                                    <button type="submit" class="btn btn-primary btn-sm w-100">
+                                        <i class="fas fa-check me-1"></i>Save Review
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- ========================================================================= -->
+    <!-- SELLER & ADMIN PANEL STYLE: SHADE GROUPS & PRICING MATRIX                 -->
+    <!-- ========================================================================= -->
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-body-tertiary py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+                <h5 class="mb-0">
+                    <i class="fas fa-palette me-2 text-primary"></i>Shade Groups &amp; Pricing Matrix
+                </h5>
+                <small class="text-body-tertiary">
+                    Exact seller/admin group-wise matrix with assigned shade swatches, pack sizes &amp; box piece counts, GST base calculation, and display prices.
+                </small>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <span class="badge badge-phoenix badge-phoenix-primary">{{ price_summary.group_count }} Groups</span>
+                <span class="badge badge-phoenix badge-phoenix-info">{{ price_summary.shade_count }} Shades</span>
+                <span class="badge badge-phoenix badge-phoenix-secondary">{{ price_summary.sku_count }} SKUs</span>
+            </div>
+        </div>
+        <div class="card-body">
+            {% if shade_groups %}
+                <div class="d-flex flex-column gap-4">
+                    {% for grp in shade_groups %}
+                    <div class="border rounded-3 overflow-hidden shadow-xs" style="border-left: 4px solid #d97706 !important;">
+                        <!-- Group Card Header -->
+                        <div class="bg-body-tertiary px-3 py-2 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="badge bg-warning text-dark fw-bold">#{{ grp.number }}</span>
+                                <h6 class="mb-0 fw-bold text-body-emphasis">{{ grp.name }}</h6>
+                            </div>
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                {% if grp.is_gst_included %}
+                                <span class="badge badge-phoenix badge-phoenix-warning fs-11">
+                                    GST Included ({{ grp.gst_rate|floatformat:2 }}%)
+                                </span>
+                                {% else %}
+                                <span class="badge badge-phoenix badge-phoenix-secondary fs-11">
+                                    Ex-GST Factory Price
+                                </span>
+                                {% endif %}
+                                <span class="badge badge-phoenix badge-phoenix-info fs-11">
+                                    {{ grp.shades_info|length }} Shades &bull; {{ grp.packs|length }} Sizes
+                                </span>
+                            </div>
+                        </div>
+
+                        <!-- Assigned Shades Swatch Pills -->
+                        <div class="px-3 py-2 border-bottom bg-body-emphasis">
+                            <div class="fs-10 fw-bold text-uppercase text-body-tertiary mb-2">
+                                Assigned Shades ({{ grp.shades_info|length }})
+                            </div>
+                            {% if grp.shades_info %}
+                            <div class="d-flex flex-wrap gap-2">
+                                {% for sh in grp.shades_info %}
+                                <span class="badge rounded-pill border text-body-emphasis bg-body-subtle px-2 py-1 d-inline-flex align-items-center gap-2 fw-semibold fs-10">
+                                    <span style="width: 13px; height: 13px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.25); background-color: {{ sh.hexcode }}; display: inline-block;"></span>
+                                    <span>{{ sh.name }}</span>
+                                    <span class="text-body-tertiary">#{{ sh.id }}</span>
+                                </span>
+                                {% endfor %}
+                            </div>
+                            {% else %}
+                            <span class="fs-10 text-body-tertiary fst-italic">No shade swatches assigned to this group.</span>
+                            {% endif %}
+                        </div>
+
+                        <!-- Pack-Size Tier Matrix Table -->
+                        {% if grp.packs %}
+                        <div class="table-responsive">
+                            <table class="table table-sm table-bordered mb-0 align-middle fs-9 text-center">
+                                <thead class="table-dark">
+                                    <tr>
+                                        <th class="text-start ps-3 py-2" style="min-width: 210px;">Pricing Tier</th>
+                                        {% for pk in grp.packs %}
+                                        <th style="min-width: 145px;">
+                                            <div class="fw-bold">{{ pk.pack_name }}</div>
+                                            {% if pk.pack_pcs > 0 %}
+                                            <div class="fs-11 fw-normal opacity-75">
+                                                ({{ pk.pack_pcs }} {% if pk.pack_pcs == 1 %}pc{% else %}pcs{% endif %}/ box)
+                                            </div>
+                                            {% endif %}
+                                        </th>
+                                        {% endfor %}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td class="text-start ps-3 fw-bold text-body-emphasis bg-body-subtle">
+                                            1. Factory Price (₹)
+                                            {% if grp.is_gst_included %}
+                                            <div class="fs-11 fw-normal text-success">Includes {{ grp.gst_rate|floatformat:0 }}% GST</div>
+                                            {% endif %}
+                                        </td>
+                                        {% for pk in grp.packs %}
+                                        <td>
+                                            <div class="fw-bold text-body-emphasis">₹{{ pk.seller_price|floatformat:2 }}</div>
+                                            {% if pk.is_gst_included %}
+                                            <div class="fs-11 text-success fw-semibold">
+                                                Ex-GST Base: ₹{{ pk.ex_gst_base|floatformat:2 }}
+                                            </div>
+                                            {% endif %}
+                                        </td>
+                                        {% endfor %}
+                                    </tr>
+                                    <tr style="background-color: rgba(37, 99, 235, 0.05);">
+                                        <td class="text-start ps-3 fw-bold text-primary">
+                                            2. Display Price (₹)
+                                            {% if can_view_commission %}
+                                            <div class="fs-11 fw-normal text-body-tertiary">+{{ commission_rate|floatformat:2 }}% commission</div>
+                                            {% else %}
+                                            <div class="fs-11 fw-normal text-body-tertiary">Buyer App Rate</div>
+                                            {% endif %}
+                                        </td>
+                                        {% for pk in grp.packs %}
+                                        <td>
+                                            <div class="fw-bolder text-primary fs-9">₹{{ pk.price|floatformat:2 }}</div>
+                                            {% if can_view_commission and pk.calc_display_price != pk.price %}
+                                            <div class="fs-11 text-warning" title="Expected display price from current commission & GST formula">
+                                                Calc: ₹{{ pk.calc_display_price|floatformat:2 }}
+                                            </div>
+                                            {% endif %}
+                                        </td>
+                                        {% endfor %}
+                                    </tr>
+                                    <tr>
+                                        <td class="text-start ps-3 fw-semibold text-body-secondary">3. MRP / Old Price (₹)</td>
+                                        {% for pk in grp.packs %}
+                                        <td class="text-body-secondary">
+                                            {% if pk.mrp %}₹{{ pk.mrp|floatformat:2 }}{% else %}—{% endif %}
+                                        </td>
+                                        {% endfor %}
+                                    </tr>
+                                    <tr>
+                                        <td class="text-start ps-3 fw-semibold text-body-tertiary">4. Pack Litres / Weight</td>
+                                        {% for pk in grp.packs %}
+                                        <td class="text-body-tertiary fs-10">
+                                            {% if pk.pack_litres %}{{ pk.pack_litres }}{% else %}—{% endif %}
+                                        </td>
+                                        {% endfor %}
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        {% else %}
+                        <div class="p-3 text-body-tertiary fs-10 fst-italic">No pack prices saved in this group yet.</div>
+                        {% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="text-center py-4 text-body-tertiary">
+                    <i class="fas fa-layer-group fa-2x mb-2 d-block"></i>
+                    No shade groups or SKU pricing matrix found for this product.
+                </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Collapsible Full Individual SKUs Table -->
+    {% if sku_rows %}
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-body-tertiary py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+                <h5 class="mb-0"><i class="fas fa-th-list me-2 text-primary"></i>All Individual SKUs ({{ sku_rows|length }})</h5>
+                <small class="text-body-tertiary">Complete SKU-level breakdown across every Shade &times; Pack combination.</small>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+                <input type="search" id="skuSearchInput" class="form-control form-control-sm rounded-pill" placeholder="Filter by shade, group, pack..." style="width: 220px;">
+                <button class="btn btn-phoenix-secondary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#collapseRawSkus" aria-expanded="false">
+                    <i class="fas fa-chevron-down me-1"></i>Toggle SKU Table
+                </button>
+            </div>
+        </div>
+        <div class="collapse" id="collapseRawSkus">
+            <div class="table-responsive">
+                <table class="table table-sm fs-9 mb-0 align-middle" id="rawSkuTable">
+                    <thead class="bg-body-tertiary">
+                        <tr>
+                            <th class="ps-3 py-2">SKU ID</th>
+                            <th class="py-2">Group</th>
+                            <th class="py-2">Shade Color</th>
+                            <th class="py-2">Pack Size</th>
+                            <th class="text-end py-2">Factory Price</th>
+                            <th class="text-end py-2">Ex-GST Base</th>
+                            <th class="text-end py-2">Display Price</th>
+                            <th class="text-end py-2">MRP</th>
+                            <th class="text-center pe-3 py-2">GST Mode</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for sku in sku_rows %}
+                        <tr class="sku-row">
+                            <td class="ps-3 text-body-tertiary">#{{ sku.sku_id }}</td>
+                            <td class="fw-semibold">{{ sku.group_name }}</td>
+                            <td>
+                                <span class="d-inline-flex align-items-center gap-2">
+                                    <span style="width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.22); background-color: {{ sku.shade_hex }}; display: inline-block;"></span>
+                                    <span>{{ sku.shade_name }}</span>
+                                </span>
+                            </td>
+                            <td>
+                                <span class="fw-semibold">{{ sku.pack_name }}</span>
+                                {% if sku.pack_pcs > 0 %}
+                                <small class="text-body-tertiary">({{ sku.pack_pcs }} pcs/box)</small>
+                                {% endif %}
+                            </td>
+                            <td class="text-end fw-semibold">₹{{ sku.seller_price|floatformat:2 }}</td>
+                            <td class="text-end text-success">₹{{ sku.ex_gst_base|floatformat:2 }}</td>
+                            <td class="text-end fw-bold text-primary">₹{{ sku.price|floatformat:2 }}</td>
+                            <td class="text-end text-body-secondary">{% if sku.mrp %}₹{{ sku.mrp|floatformat:2 }}{% else %}—{% endif %}</td>
+                            <td class="text-center pe-3">
+                                {% if sku.is_gst_included %}
+                                <span class="badge badge-phoenix badge-phoenix-warning fs-11">Incl. {{ sku.gst_rate|floatformat:0 }}%</span>
+                                {% else %}
+                                <span class="badge badge-phoenix badge-phoenix-secondary fs-11">Ex-GST</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Bottom Row: Recent Paid Orders + Review Audit & Customer Reviews -->
+    <div class="row g-4">
+        <div class="col-12 col-xl-6">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-body-tertiary py-3">
+                    <h5 class="mb-0"><i class="fas fa-shopping-cart me-2 text-primary"></i>Recent Paid Orders for Product</h5>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-sm fs-9 mb-0 align-middle">
+                            <thead class="bg-body-tertiary">
+                                <tr>
+                                    <th class="ps-3 py-2">Order No</th>
+                                    <th class="py-2">Buyer</th>
+                                    <th class="text-center py-2">Units</th>
+                                    <th class="text-end py-2">Line Value</th>
+                                    <th class="text-end pe-3 py-2">Date</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for ord in recent_paid_orders %}
+                                <tr>
+                                    <td class="ps-3">
+                                        <a href="{% url 'order_detail' ord.id %}" class="fw-bold text-primary text-decoration-none">
+                                            {{ ord.orderno }}
+                                        </a>
+                                    </td>
+                                    <td>{{ ord.buyer_name|default:"Buyer" }}</td>
+                                    <td class="text-center fw-semibold">{{ ord.item_qty|default:0 }}</td>
+                                    <td class="text-end fw-bold text-success">₹{{ ord.item_amount|floatformat:2 }}</td>
+                                    <td class="text-end pe-3 text-body-tertiary fs-10">{{ ord.created_at|date:"d M Y" }}</td>
+                                </tr>
+                                {% empty %}
+                                <tr>
+                                    <td colspan="5" class="text-center py-4 text-body-tertiary">No paid orders recorded yet.</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-xl-6">
+            <div class="card border-0 shadow-sm mb-4">
+                <div class="card-header bg-body-tertiary py-3">
+                    <h5 class="mb-0"><i class="fas fa-history me-2 text-primary"></i>Catalogue &amp; GST Review History</h5>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-sm fs-9 mb-0 align-middle">
+                            <thead class="bg-body-tertiary">
+                                <tr>
+                                    <th class="ps-3 py-2">Action</th>
+                                    <th class="py-2">Status Transition</th>
+                                    <th class="py-2">Notes</th>
+                                    <th class="text-end pe-3 py-2">Date</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for hist in review_histories %}
+                                <tr>
+                                    <td class="ps-3 fw-semibold">{{ hist.action }}</td>
+                                    <td>
+                                        <span class="badge badge-phoenix badge-phoenix-secondary fs-11">{{ hist.previous_status }}</span>
+                                        &rarr;
+                                        <span class="badge badge-phoenix badge-phoenix-info fs-11">{{ hist.new_status }}</span>
+                                    </td>
+                                    <td class="fs-10 text-body-secondary">{{ hist.notes|default:"—" }}</td>
+                                    <td class="text-end pe-3 fs-10 text-body-tertiary">{{ hist.created_at|date:"d M Y" }}</td>
+                                </tr>
+                                {% empty %}
+                                <tr>
+                                    <td colspan="4" class="text-center py-3 text-body-tertiary">No review audit events logged yet.</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-body-tertiary py-3">
+                    <h5 class="mb-0"><i class="fas fa-star me-2 text-warning"></i>Buyer Reviews ({{ customer_reviews|length }})</h5>
+                </div>
+                <div class="card-body">
+                    {% for rev in customer_reviews %}
+                    <div class="{% if not forloop.last %}pb-3 mb-3 border-bottom border-translucent{% endif %}">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <strong class="fs-9">{{ rev.customer_name|default:"Buyer" }}</strong>
+                            <span class="badge badge-phoenix badge-phoenix-warning fs-11">{{ rev.rating }} / 5 ★</span>
+                        </div>
+                        <p class="mb-1 fs-9 text-body-secondary">{{ rev.review }}</p>
+                        <small class="text-body-tertiary fs-10">{{ rev.created_at|date:"d M Y" }}</small>
+                    </div>
+                    {% empty %}
+                    <p class="mb-0 text-body-tertiary fs-9 text-center py-2">No customer reviews for this product yet.</p>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    function getCookie(name) {
+        let cookieValue = null;
+        if (document.cookie && document.cookie !== '') {
+            const cookies = document.cookie.split(';');
+            for (let i = 0; i < cookies.length; i++) {
+                const cookie = cookies[i].trim();
+                if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                    cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                    break;
+                }
+            }
+        }
+        return cookieValue;
+    }
+
+    function processSingleDetailImage(productId, btnElem) {
+        if (!confirm('Run AI background removal and Apni Factory watermark for this product image?')) return;
+        const origHtml = btnElem.innerHTML;
+        btnElem.disabled = true;
+        btnElem.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Processing...';
+
+        const formData = new FormData();
+        formData.append('force', 'true');
+
+        fetch(`/core/products/process-single-image/${productId}/`, {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': getCookie('csrftoken')
+            },
+            body: formData
+        })
+        .then(r => r.json())
+        .then(data => {
+            btnElem.disabled = false;
+            btnElem.innerHTML = origHtml;
+            if (data.status === 'success' && data.url) {
+                const img = document.getElementById('detailPrimaryImg');
+                if (img) img.src = data.url + '?t=' + new Date().getTime();
+                alert('AI product image generated successfully!');
+            } else {
+                alert(data.message || 'Could not process product image.');
+            }
+        })
+        .catch(err => {
+            btnElem.disabled = false;
+            btnElem.innerHTML = origHtml;
+            alert('Error: ' + err);
+        });
+    }
+
+    document.getElementById('skuSearchInput')?.addEventListener('input', function() {
+        const term = this.value.trim().toLowerCase();
+        const collapseEl = document.getElementById('collapseRawSkus');
+        if (term && collapseEl && !collapseEl.classList.contains('show')) {
+            collapseEl.classList.add('show');
+        }
+        document.querySelectorAll('#rawSkuTable tbody tr.sku-row').forEach(row => {
+            row.style.display = row.innerText.toLowerCase().includes(term) ? '' : 'none';
+        });
+    });
+</script>
+{% endblock %}

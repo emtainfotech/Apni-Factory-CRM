@@ -1887,46 +1887,111 @@ def product_list(request):
     query = request.GET.get('q', '')
     category_id = request.GET.get('category', '')
     brand_id = request.GET.get('brand', '')
-    
-    products_qs = Products.objects.all().order_by('-created_at')
-    
+    approval_filter = request.GET.get('approval', '')
+    status_filter = request.GET.get('status', '')
+
+    products_qs = Products.objects.all().order_by('-id')
+
     if query:
         products_qs = products_qs.filter(
-            Q(name__icontains=query) | 
-            Q(title__icontains=query) | 
+            Q(name__icontains=query) |
+            Q(title__icontains=query) |
             Q(hsncode__icontains=query)
         )
-        
+
     if category_id:
         products_qs = products_qs.filter(category_id=category_id)
-        
+
     if brand_id:
         # Filter by brand name instead of ID to handle duplicates correctly
         products_qs = products_qs.filter(brand_id__in=Brands.objects.filter(name=brand_id).values_list('id', flat=True))
-        
+
+    if approval_filter:
+        products_qs = products_qs.filter(approval_status=approval_filter)
+
+    if status_filter == 'active':
+        products_qs = products_qs.extra(where=["LOWER(CAST(status AS CHAR)) IN ('1', 'active')"])
+    elif status_filter == 'inactive':
+        products_qs = products_qs.extra(where=["LOWER(CAST(status AS CHAR)) NOT IN ('1', 'active')"])
+
     # Pagination
     paginator = Paginator(products_qs, 20)
     page_number = request.GET.get('page')
     products = paginator.get_page(page_number)
-    
+
     # Fetch metadata for filters
     categories = Categories.objects.all().order_by('name')
-    
+
     # Fetch distinct brand names to avoid duplicates in dropdown
     brands_names = Brands.objects.values_list('name', flat=True).distinct().order_by('name')
-    
-    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
-    
+
     from .services.product_image_processor import get_clean_png_name
+    from .services.product_detail_service import (
+        IMAGE_PREFIX,
+        format_approval_badge,
+        is_product_active,
+        resolve_storage_url,
+    )
+    from django.db import connections
+
+    page_items = list(products.object_list)
+    page_ids = [p.id for p in page_items]
+    cat_ids = {p.category_id for p in page_items if getattr(p, 'category_id', None)}
+    brand_ids = {p.brand_id for p in page_items if getattr(p, 'brand_id', None)}
+    user_ids = {p.user_id for p in page_items if getattr(p, 'user_id', None)}
+
+    cat_map = dict(Categories.objects.filter(id__in=cat_ids).values_list('id', 'name')) if cat_ids else {}
+    brand_map = dict(Brands.objects.filter(id__in=brand_ids).values_list('id', 'name')) if brand_ids else {}
+    user_map = dict(HostingerUser.objects.filter(id__in=user_ids).values_list('id', 'name')) if user_ids else {}
+    company_map = dict(Companies.objects.filter(user_id__in=user_ids).values_list('user_id', 'name')) if user_ids else {}
+
+    # Batch fetch raw status, sku counts & min/max display price from hostinger_db
+    raw_status_map = {}
+    sku_stats_map = {}
+    if page_ids:
+        try:
+            conn = connections['hostinger_db']
+            ph = ', '.join(['%s'] * len(page_ids))
+            with conn.cursor() as cur:
+                cur.execute(f"SELECT id, status, approval_status FROM products WHERE id IN ({ph})", page_ids)
+                for row in cur.fetchall():
+                    raw_status_map[row[0]] = (row[1], row[2])
+
+                str_ids = [str(pid) for pid in page_ids]
+                cur.execute(
+                    f"""
+                    SELECT product_id, COUNT(*), MIN(NULLIF(price, 0)), MAX(price)
+                    FROM product_attributes
+                    WHERE product_id IN ({ph})
+                    GROUP BY product_id
+                    """,
+                    str_ids,
+                )
+                for row in cur.fetchall():
+                    sku_stats_map[str(row[0])] = {
+                        'sku_count': int(row[1] or 0),
+                        'min_price': float(row[2] or 0),
+                        'max_price': float(row[3] or 0),
+                    }
+        except Exception:
+            pass
 
     # Enhance product objects with extra data
     for p in products:
-        p.image_url = f"{IMAGE_PREFIX}{p.image}" if p.image else None
-        p.category_name = Categories.objects.filter(id=p.category_id).values_list('name', flat=True).first()
-        p.brand_name = Brands.objects.filter(id=p.brand_id).values_list('name', flat=True).first()
-        # Fetch vendor name
-        vendor = HostingerUser.objects.filter(id=p.user_id).values_list('name', flat=True).first()
-        p.vendor_name = vendor if vendor else "Unknown"
+        p.image_url = resolve_storage_url(p.image, IMAGE_PREFIX)
+        p.category_name = cat_map.get(p.category_id)
+        p.brand_name = brand_map.get(p.brand_id)
+        p.vendor_name = user_map.get(p.user_id) or "Unknown"
+        p.company_name = company_map.get(p.user_id) or ""
+
+        raw_st, raw_appr = raw_status_map.get(p.id, (p.status, getattr(p, 'approval_status', None)))
+        p.is_active = is_product_active(raw_st)
+        p.approval_label, p.approval_color = format_approval_badge(raw_appr)
+
+        st = sku_stats_map.get(str(p.id)) or {}
+        p.sku_count = st.get('sku_count', 0)
+        p.min_price = st.get('min_price', 0.0)
+        p.max_price = st.get('max_price', 0.0)
 
         # Check if transparent watermarked image exists locally
         clean_name = get_clean_png_name(p.image) if p.image else None
@@ -1945,11 +2010,38 @@ def product_list(request):
         'query': query,
         'selected_category': category_id,
         'selected_brand': brand_id,
+        'selected_approval': approval_filter,
+        'selected_status': status_filter,
     }
     if request.headers.get('HX-Request') == 'true' and request.headers.get('HX-Target') == 'product-table-wrapper':
         return render(request, 'core/partials/product_table.html', context)
-        
+
     return render(request, 'core/product_list.html', context)
+
+
+@login_required
+def product_detail(request, product_id):
+    """Seller/Admin-style product detail view showing shade groups, pricing matrix, GST & commission."""
+    from .services.product_detail_service import apply_product_admin_action, get_product_detail_payload
+
+    if request.method == 'POST':
+        if not is_admin(request.user):
+            messages.error(request, "Only Admins can update product status or approval decisions.")
+            return redirect('product_detail', product_id=product_id)
+
+        action = request.POST.get('action', '').strip()
+        actor = request.user.get_full_name() or request.user.username or request.user.email or 'CRM Admin'
+        ok, msg = apply_product_admin_action(product_id, action, request.POST, actor_name=actor)
+        if ok:
+            messages.success(request, msg)
+        else:
+            messages.error(request, msg)
+        return redirect('product_detail', product_id=product_id)
+
+    payload = get_product_detail_payload(product_id)
+    payload['can_admin_edit'] = is_admin(request.user)
+    payload['can_view_commission'] = is_admin(request.user) or is_manager(request.user)
+    return render(request, 'core/product_detail.html', payload)
 
 
 @login_required

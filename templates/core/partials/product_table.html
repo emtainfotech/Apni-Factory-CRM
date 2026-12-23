@@ -2,12 +2,12 @@
     <table class="table table-sm fs-9 mb-0">
         <thead class="bg-body-tertiary">
             <tr>
-                <th class="ps-4 py-3" style="width: 320px;">Product Info</th>
+                <th class="ps-4 py-3" style="width: 300px;">Product Info</th>
                 <th class="py-3">Category & Brand</th>
-                <th class="py-3">Vendor / Owner</th>
-                <th class="py-3 text-center">HSN Code</th>
-                <th class="py-3 text-center">AI Image</th>
-                <th class="py-3 text-center">Status</th>
+                <th class="py-3">Vendor / Company</th>
+                <th class="py-3 text-center">Display Price & SKUs</th>
+                <th class="py-3 text-center">HSN / AI Image</th>
+                <th class="py-3 text-center">Status & Review</th>
                 <th class="text-end pe-4 py-3">Actions</th>
             </tr>
         </thead>
@@ -27,7 +27,7 @@
         <ul class="pagination pagination-sm mb-0">
             {% if products.has_previous %}
             <li class="page-item">
-                <button class="page-link" hx-get="{% url 'product_list' %}?page={{ products.previous_page_number }}{% if query %}&q={{ query }}{% endif %}{% if selected_category %}&category={{ selected_category }}{% endif %}{% if selected_brand %}&brand={{ selected_brand }}{% endif %}" hx-target="#product-table-wrapper" hx-indicator="#product-spinner">
+                <button class="page-link" hx-get="{% url 'product_list' %}?page={{ products.previous_page_number }}{% if query %}&q={{ query }}{% endif %}{% if selected_category %}&category={{ selected_category }}{% endif %}{% if selected_brand %}&brand={{ selected_brand }}{% endif %}{% if selected_status %}&status={{ selected_status }}{% endif %}{% if selected_approval %}&approval={{ selected_approval }}{% endif %}" hx-target="#product-table-wrapper" hx-indicator="#product-spinner">
                     <i class="fas fa-chevron-left"></i>
                 </button>
             </li>
@@ -38,14 +38,14 @@
                 <li class="page-item active"><span class="page-link">{{ i }}</span></li>
                 {% elif i > products.number|add:'-3' and i < products.number|add:'3' %}
                 <li class="page-item">
-                    <button class="page-link" hx-get="{% url 'product_list' %}?page={{ i }}{% if query %}&q={{ query }}{% endif %}{% if selected_category %}&category={{ selected_category }}{% endif %}{% if selected_brand %}&brand={{ selected_brand }}{% endif %}" hx-target="#product-table-wrapper" hx-indicator="#product-spinner">{{ i }}</button>
+                    <button class="page-link" hx-get="{% url 'product_list' %}?page={{ i }}{% if query %}&q={{ query }}{% endif %}{% if selected_category %}&category={{ selected_category }}{% endif %}{% if selected_brand %}&brand={{ selected_brand }}{% endif %}{% if selected_status %}&status={{ selected_status }}{% endif %}{% if selected_approval %}&approval={{ selected_approval }}{% endif %}" hx-target="#product-table-wrapper" hx-indicator="#product-spinner">{{ i }}</button>
                 </li>
                 {% endif %}
             {% endfor %}
 
             {% if products.has_next %}
             <li class="page-item">
-                <button class="page-link" hx-get="{% url 'product_list' %}?page={{ products.next_page_number }}{% if query %}&q={{ query }}{% endif %}{% if selected_category %}&category={{ selected_category }}{% endif %}{% if selected_brand %}&brand={{ selected_brand }}{% endif %}" hx-target="#product-table-wrapper" hx-indicator="#product-spinner">
+                <button class="page-link" hx-get="{% url 'product_list' %}?page={{ products.next_page_number }}{% if query %}&q={{ query }}{% endif %}{% if selected_category %}&category={{ selected_category }}{% endif %}{% if selected_brand %}&brand={{ selected_brand }}{% endif %}{% if selected_status %}&status={{ selected_status }}{% endif %}{% if selected_approval %}&approval={{ selected_approval }}{% endif %}" hx-target="#product-table-wrapper" hx-indicator="#product-spinner">
                     <i class="fas fa-chevron-right"></i>
                 </button>
             </li>
