@@ -770,6 +770,11 @@ class PayoutWindowAndRefinedPagesTests(TransactionTestCase):
         from django.db import connections
         conn = connections['hostinger_db']
         ddl = """
+            DROP TABLE IF EXISTS cartattribute;
+            DROP TABLE IF EXISTS cart;
+            DROP TABLE IF EXISTS product_attributes;
+            DROP TABLE IF EXISTS shade_cards;
+            DROP TABLE IF EXISTS box_packings;
             DROP TABLE IF EXISTS seller_settlements;
             DROP TABLE IF EXISTS seller_fulfilments;
             DROP TABLE IF EXISTS order_tracks;
@@ -836,7 +841,19 @@ class PayoutWindowAndRefinedPagesTests(TransactionTestCase):
             CREATE TABLE main_categories (id INTEGER PRIMARY KEY, name TEXT, title TEXT, image TEXT, status TEXT, sequence INTEGER, created_at TEXT);
             CREATE TABLE categories (id INTEGER PRIMARY KEY, maincategory_id INTEGER, name TEXT, title TEXT, image TEXT, status TEXT, sequence INTEGER, created_at TEXT);
             CREATE TABLE brands (id INTEGER PRIMARY KEY, company_id INTEGER, name TEXT, status TEXT, mid INTEGER, category_id INTEGER, image TEXT, trademarkno TEXT, type TEXT, adminresponse TEXT, created_at TEXT);
-            CREATE TABLE products (id INTEGER PRIMARY KEY, maincategory_id INTEGER, category_id INTEGER, brand_id INTEGER, company_id INTEGER, user_id INTEGER, status TEXT);
+            CREATE TABLE box_packings (id INTEGER PRIMARY KEY, name TEXT, pcs INTEGER);
+            CREATE TABLE shade_cards (id INTEGER PRIMARY KEY, name TEXT, hexcode TEXT);
+            CREATE TABLE product_attributes (id INTEGER PRIMARY KEY, product_id TEXT, color TEXT, quantity TEXT, oldprice REAL, price REAL);
+            CREATE TABLE cart (
+                id INTEGER PRIMARY KEY, product_id INTEGER, customer_id INTEGER, createat TEXT, updateat TEXT,
+                productname TEXT, company_id INTEGER, brand_id INTEGER, category_id INTEGER, couponbyadmin TEXT, addressid INTEGER
+            );
+            CREATE TABLE cartattribute (
+                id INTEGER PRIMARY KEY, customer_id INTEGER, cart_id INTEGER, product_attributes_id INTEGER,
+                qty INTEGER, boxpcs INTEGER, prprice INTEGER, coupon REAL, amntaftrcoupn REAL,
+                unitprice REAL, totalprice REAL, couponname TEXT, tax INTEGER, taxamount REAL
+            );
+            CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, image TEXT, hsn_code TEXT, maincategory_id INTEGER, category_id INTEGER, brand_id INTEGER, company_id INTEGER, user_id INTEGER, status TEXT);
             CREATE TABLE tickets (id INTEGER PRIMARY KEY, topic TEXT, msg TEXT, adminmsg TEXT, user_id INTEGER, status TEXT, created_at TEXT, updated_at TEXT);
             CREATE TABLE wallet (id INTEGER PRIMARY KEY, user_id INTEGER, order_id INTEGER, orderno TEXT, value TEXT, commission REAL, refundtobuyer REAL, debit REAL, credit REAL, balance REAL, addby TEXT, msg TEXT, created_at TEXT, updated_at TEXT, creditcreated TEXT);
             CREATE TABLE faqs (id INTEGER PRIMARY KEY, question TEXT, answer TEXT, status TEXT, created_at TEXT, updated_at TEXT);
@@ -876,7 +893,15 @@ class PayoutWindowAndRefinedPagesTests(TransactionTestCase):
                 (3, 'Malak Slider', 'sliders/m.png', '1', 'Home', '2026-06-23', '2026-12-30', 5);
             INSERT INTO brands (id, company_id, name, status, mid, category_id, image, trademarkno, type) VALUES
                 (7, 5, 'Malak Silk', '1', 1, 6, '', '', '');
-            INSERT INTO products (id, maincategory_id, category_id, brand_id, company_id, user_id, status) VALUES (99, 1, 6, 7, 5, 10, '1');
+            INSERT INTO products (id, name, image, hsn_code, maincategory_id, category_id, brand_id, company_id, user_id, status)
+            VALUES (99, 'Malak Royal Distemper', 'product/royal.png', '32091010', 1, 6, 7, 5, 10, '1');
+            INSERT INTO box_packings (id, name, pcs) VALUES (15, '1 Ltr Jar', 6);
+            INSERT INTO shade_cards (id, name, hexcode) VALUES (21, 'Signal Red', '#E11D48');
+            INSERT INTO product_attributes (id, product_id, color, quantity, oldprice, price) VALUES (301, '99', '21', '15', 220.0, 200.0);
+            INSERT INTO cart (id, product_id, customer_id, createat, updateat, productname, company_id, brand_id, category_id, addressid)
+            VALUES (501, 99, 1102, '2026-12-23 11:00:00', '2026-12-23 11:30:00', 'Malak Royal Distemper', 5, 7, 6, 0);
+            INSERT INTO cartattribute (id, customer_id, cart_id, product_attributes_id, qty, boxpcs, prprice, coupon, amntaftrcoupn, unitprice, totalprice, couponname, tax, taxamount)
+            VALUES (601, 1102, 501, 301, 2, 6, 200, 0.0, 200.0, 200.0, 472.0, '', 18, 72.0);
             INSERT INTO tickets (id, topic, msg, adminmsg, user_id, status, created_at) VALUES (12, 'Dispatch Query', 'When will LR update?', '', 10, 'Open', '2026-12-22 09:00:00');
             INSERT INTO wallet (id, user_id, order_id, orderno, value, commission, refundtobuyer, debit, credit, balance, addby, msg, created_at) VALUES
                 (4, 10, 201, 'AF2026120101', '1057', 100, 0, 0, 1057, 1057, 'System', 'Order Payout Credit', '2026-12-22 09:30:00');
@@ -935,6 +960,8 @@ class PayoutWindowAndRefinedPagesTests(TransactionTestCase):
         buyers_html = buyers_resp.content.decode('utf-8')
         self.assertIn('Jai Maa Shantosi Soap centre', buyers_html)
         self.assertIn('2 Orders', buyers_html)
+        self.assertIn('In Cart: 1', buyers_html)
+        self.assertIn('472.00', buyers_html)
 
         bulk_buyer_assign = self.client.post(reverse('app_customer_list'), {
             'action': 'bulk_assign_buyers',
@@ -946,7 +973,12 @@ class PayoutWindowAndRefinedPagesTests(TransactionTestCase):
 
         buyer_detail = self.client.get(reverse('app_customer_detail', args=[1102]))
         self.assertEqual(buyer_detail.status_code, 200)
-        self.assertIn('JAI MAA SHANTOSI TRADERS', buyer_detail.content.decode('utf-8'))
+        bd_html = buyer_detail.content.decode('utf-8')
+        self.assertIn('JAI MAA SHANTOSI TRADERS', bd_html)
+        self.assertIn('Malak Royal Distemper', bd_html)
+        self.assertIn('Signal Red', bd_html)
+        self.assertIn('1 Ltr Jar', bd_html)
+        self.assertIn('472.00', bd_html)
 
         add_addr = self.client.post(reverse('app_customer_detail', args=[1102]), {
             'action': 'add_address',

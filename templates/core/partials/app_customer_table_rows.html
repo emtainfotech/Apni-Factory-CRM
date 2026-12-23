@@ -37,6 +37,13 @@
         {% else %}
         <span class="text-body-quaternary">No Orders</span>
         {% endif %}
+        {% if cust.cart_items_count > 0 %}
+        <div class="mt-1">
+            <a href="{% url 'app_customer_detail' cust.id %}#cart-items" class="badge bg-warning-subtle text-warning text-decoration-none">
+                <i class="fas fa-shopping-cart me-1"></i>In Cart: {{ cust.cart_items_count }} (₹{{ cust.cart_total|floatformat:2 }})
+            </a>
+        </div>
+        {% endif %}
     </td>
     <td>
         {% if cust.crm_assigned_to %}

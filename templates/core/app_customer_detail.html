@@ -135,6 +135,10 @@
                         <span class="fw-bold text-success">₹{{ total_spend|floatformat:2 }}</span>
                     </div>
                     <div class="d-flex justify-content-between mb-2">
+                        <span>In Cart Now:</span>
+                        <span class="fw-bold text-warning">{{ cart_summary.products_count|default:0 }} Item{{ cart_summary.products_count|default:0|pluralize }} (₹{{ cart_summary.cart_total|default:0|floatformat:2 }})</span>
+                    </div>
+                    <div class="d-flex justify-content-between mb-2">
                         <span>Saved Addresses:</span>
                         <span class="fw-bold">{{ addresses|length }}</span>
                     </div>
@@ -156,6 +160,11 @@
                         </li>
                         <li class="nav-item">
                             <button class="nav-link py-3 px-4" id="orders-tab" data-bs-toggle="tab" data-bs-target="#orders" type="button" role="tab">Order History ({{ orders_count }})</button>
+                        </li>
+                        <li class="nav-item">
+                            <button class="nav-link py-3 px-4" id="cart-items-tab" data-bs-toggle="tab" data-bs-target="#cart-items" type="button" role="tab">
+                                <i class="fas fa-shopping-cart text-warning me-1"></i>Cart Items ({{ cart_summary.products_count|default:0 }})
+                            </button>
                         </li>
                         <li class="nav-item">
                             <button class="nav-link py-3 px-4" id="gstprofile-tab" data-bs-toggle="tab" data-bs-target="#gstprofile" type="button" role="tab">GST Tax Profile</button>
@@ -245,6 +254,104 @@
                                     </tbody>
                                 </table>
                             </div>
+                        </div>
+
+                        <!-- Live Cart Items Tab -->
+                        <div class="tab-pane fade" id="cart-items" role="tabpanel">
+                            {% if cart_items %}
+                            <div class="row g-2 mb-3 fs-10">
+                                <div class="col-6 col-md-3">
+                                    <div class="p-2 rounded bg-body-tertiary border border-translucent text-center">
+                                        <span class="text-body-tertiary d-block">Products / SKUs</span>
+                                        <strong class="fs-9">{{ cart_summary.products_count }} / {{ cart_summary.variants_count }}</strong>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-3">
+                                    <div class="p-2 rounded bg-body-tertiary border border-translucent text-center">
+                                        <span class="text-body-tertiary d-block">Total Qty / Pcs</span>
+                                        <strong class="fs-9">{{ cart_summary.total_qty }} Box ({{ cart_summary.total_pcs }} pcs)</strong>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-3">
+                                    <div class="p-2 rounded bg-body-tertiary border border-translucent text-center">
+                                        <span class="text-body-tertiary d-block">Est. Cart Total</span>
+                                        <strong class="fs-9 text-success">₹{{ cart_summary.cart_total|floatformat:2 }}</strong>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-3">
+                                    <div class="p-2 rounded bg-body-tertiary border border-translucent text-center">
+                                        <span class="text-body-tertiary d-block">Company / Factory</span>
+                                        {% if cart_summary.company_id %}
+                                        <a href="{% url 'app_company_detail' cart_summary.company_id %}" class="fw-bold text-decoration-none">{{ cart_summary.company_name }}</a>
+                                        {% else %}
+                                        <strong>-</strong>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {% for item in cart_items %}
+                            <div class="card border border-translucent mb-3 overflow-hidden">
+                                <div class="card-header bg-body-tertiary py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                    <div class="d-flex align-items-center gap-2">
+                                        {% if item.image_url %}
+                                        <img src="{{ item.image_url }}" alt="{{ item.product_name }}" class="rounded border bg-white" style="width:40px;height:40px;object-fit:contain;">
+                                        {% endif %}
+                                        <div>
+                                            <a href="{% url 'product_detail' item.product_id %}" class="fw-bold text-primary text-decoration-none d-block">{{ item.product_name }}</a>
+                                            <small class="text-body-tertiary">
+                                                {{ item.company_name }} &bull; {{ item.brand_name }} &bull; HSN: {{ item.hsn_code }} &bull; Updated: {{ item.updated_at_ist }}
+                                            </small>
+                                        </div>
+                                    </div>
+                                    <div class="text-end">
+                                        <span class="fw-bolder text-success fs-9">₹{{ item.total_amount|floatformat:2 }}</span>
+                                        <small class="text-body-tertiary d-block">{{ item.total_qty }} qty ({{ item.total_pcs }} pcs)</small>
+                                    </div>
+                                </div>
+                                {% if item.variants %}
+                                <div class="card-body p-0">
+                                    <div class="table-responsive">
+                                        <table class="table table-sm fs-10 mb-0">
+                                            <thead>
+                                                <tr>
+                                                    <th class="ps-3">Shade / Color</th>
+                                                    <th>Pack Size</th>
+                                                    <th class="text-center">Qty (Pcs)</th>
+                                                    <th class="text-end">Unit Price</th>
+                                                    <th class="text-end">Tax</th>
+                                                    <th class="text-end pe-3">Line Total</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {% for v in item.variants %}
+                                                <tr>
+                                                    <td class="ps-3">
+                                                        {% if v.shade_hex %}
+                                                        <span class="d-inline-block rounded-circle border me-1 align-middle" style="width:11px;height:11px;background:{{ v.shade_hex }};"></span>
+                                                        {% endif %}
+                                                        <span class="fw-semibold">{{ v.shade_name }}</span>
+                                                    </td>
+                                                    <td>{{ v.pack_name }}</td>
+                                                    <td class="text-center">{{ v.qty }} ({{ v.total_pcs }} pcs)</td>
+                                                    <td class="text-end">₹{{ v.unitprice|floatformat:2 }}</td>
+                                                    <td class="text-end">{{ v.tax_pct|floatformat:0 }}% (₹{{ v.taxamount|floatformat:2 }})</td>
+                                                    <td class="text-end pe-3 fw-bold">₹{{ v.totalprice|floatformat:2 }}</td>
+                                                </tr>
+                                                {% endfor %}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                                {% endif %}
+                            </div>
+                            {% endfor %}
+                            {% else %}
+                            <div class="text-center py-5 text-muted">
+                                <i class="fas fa-shopping-cart fa-3x mb-3 opacity-50"></i>
+                                <p class="mb-0">No items currently in this buyer's cart.</p>
+                            </div>
+                            {% endif %}
                         </div>
 
                         <!-- Extended GST Tax Profile Tab -->
@@ -499,4 +606,17 @@
         </div>
     </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    if (window.location.hash === '#cart-items') {
+        const btn = document.getElementById('cart-items-tab');
+        if (btn && window.bootstrap) {
+            new bootstrap.Tab(btn).show();
+        } else if (btn) {
+            btn.click();
+        }
+    }
+});
+</script>
 {% endblock %}

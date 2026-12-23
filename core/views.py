@@ -3378,6 +3378,7 @@ def app_customer_list(request):
     from .models import Customer, VerifiedGST
     from .services.company_service import get_assignable_crm_employees
     from .services.buyer_gst_service import fetch_hostinger_buyer_gst_map, is_valid_gstin
+    from .services.buyer_cart_service import fetch_buyer_cart_summary_map
     from .services.order_detail_service import format_ist_str
     from .services.product_detail_service import _to_float, _to_int
     from .services.settlement_window_service import _fetch_all_safe
@@ -3463,6 +3464,7 @@ def app_customer_list(request):
                 city_map[cid] = f"{r.get('city') or ''}, {r.get('state') or ''}".strip(', ')
 
     buyer_gst_map = _safe_hostinger_query(lambda: fetch_hostinger_buyer_gst_map(all_ids), {}) or {}
+    buyer_cart_map = _safe_hostinger_query(fetch_buyer_cart_summary_map, {}) or {}
     verified_gst_set = set(VerifiedGST.objects.values_list('gst_number', flat=True))
 
     crm_customers = Customer.objects.select_related('assigned_to', 'created_by').filter(phone__isnull=False)
@@ -3517,6 +3519,9 @@ def app_customer_list(request):
         cust.crm_customer_id = crm_cust.id if crm_cust else None
         cust.orders_count = ostats['orders_count']
         cust.total_spend = ostats['total_spend']
+        c_cart = buyer_cart_map.get(cust.id) or {}
+        cust.cart_items_count = c_cart.get('cart_products_count', 0)
+        cust.cart_total = c_cart.get('cart_total', 0.0)
         cust.location_label = city_map.get(cust.id, '')
         cust.created_at_ist = format_ist_str(cust.created_at) if cust.created_at else '-'
 
@@ -3720,6 +3725,12 @@ def app_customer_detail(request, customer_id):
     buyer_tickets = _safe_hostinger_query(lambda: list(AppTickets.objects.filter(user_id=customer_id).order_by('-created_at')), [])
     crm_customer = _find_or_create_crm_buyer()
 
+    from core.services.buyer_cart_service import fetch_buyer_cart_items
+    cart_items, cart_summary = _safe_hostinger_query(
+        lambda: fetch_buyer_cart_items(customer_id),
+        ([], {'products_count': 0, 'variants_count': 0, 'total_qty': 0, 'total_pcs': 0, 'cart_total': 0.0, 'subtotal_before_tax': 0.0, 'tax_total': 0.0, 'company_name': '', 'company_id': 0, 'last_updated_ist': '-'}),
+    ) or ([], {'products_count': 0, 'variants_count': 0, 'total_qty': 0, 'total_pcs': 0, 'cart_total': 0.0, 'subtotal_before_tax': 0.0, 'tax_total': 0.0, 'company_name': '', 'company_id': 0, 'last_updated_ist': '-'})
+
     context = {
         'cust': cust,
         'h_buyer_row': h_buyer_row,
@@ -3732,6 +3743,8 @@ def app_customer_detail(request, customer_id):
         'orders_count': len(orders),
         'paid_orders_count': paid_orders_count,
         'total_spend': total_spend,
+        'cart_items': cart_items,
+        'cart_summary': cart_summary,
         'buyer_tickets': buyer_tickets,
         'crm_customer': crm_customer,
         'crm_employees': get_assignable_crm_employees(),
