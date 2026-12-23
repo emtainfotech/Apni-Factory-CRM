@@ -3,36 +3,99 @@
 
 {% block content %}
 <div class="mb-9">
-    <div class="row g-3 mb-4 align-items-center">
+    <div class="row g-3 mb-4 align-items-center justify-content-between">
         <div class="col">
-            <h2 class="mb-0">Wallet & Credits</h2>
-            <p class="text-body-tertiary mb-0">Track all financial transactions and balances for application users</p>
+            <h2 class="mb-0">Wallet &amp; Credits History</h2>
+            <p class="text-body-tertiary mb-0">Track seller credits, debits, balances, and cross-check with the 21-Day Payout Window queue.</p>
         </div>
-        <div class="col-auto">
-            <span class="badge badge-phoenix badge-phoenix-success fs-8">Financial Records</span>
+        <div class="col-auto d-flex flex-wrap gap-2">
+            <a href="{% url 'payout_window_dashboard' %}" class="btn btn-sm btn-phoenix-primary">
+                <i class="fas fa-clock me-1"></i>Open 21-Day Payout Queue
+            </a>
+        </div>
+    </div>
+
+    <!-- Summary KPIs -->
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm p-3">
+                <span class="fs-11 fw-bold text-uppercase text-body-tertiary">Total Entries</span>
+                <h4 class="mb-0 mt-1 fw-bolder">{{ total_entries }}</h4>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm p-3">
+                <span class="fs-11 fw-bold text-uppercase text-success">Total Credited</span>
+                <h4 class="mb-0 mt-1 fw-bolder text-success">+₹{{ total_credited|floatformat:2 }}</h4>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm p-3">
+                <span class="fs-11 fw-bold text-uppercase text-danger">Total Debited</span>
+                <h4 class="mb-0 mt-1 fw-bolder text-danger">-₹{{ total_debited|floatformat:2 }}</h4>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm p-3">
+                <span class="fs-11 fw-bold text-uppercase text-primary">Net Ledger Delta</span>
+                <h4 class="mb-0 mt-1 fw-bolder text-primary">₹{{ net_wallet|floatformat:2 }}</h4>
+            </div>
+        </div>
+    </div>
+
+    <div class="card shadow-sm border-0 mb-4">
+        <div class="card-body p-3">
+            <form method="GET" class="row g-2 align-items-end">
+                <div class="col-12 col-md-6">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Search</label>
+                    <input type="search" name="q" value="{{ query }}" class="form-control form-control-sm" placeholder="Order no, seller/company, note, actor...">
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Entry Type</label>
+                    <select name="entry_type" class="form-select form-select-sm">
+                        <option value="">All Entries</option>
+                        <option value="credit" {% if selected_entry_type == 'credit' %}selected{% endif %}>Credits Only</option>
+                        <option value="debit" {% if selected_entry_type == 'debit' %}selected{% endif %}>Debits Only</option>
+                    </select>
+                </div>
+                <div class="col-6 col-md-3 d-flex gap-1">
+                    <button type="submit" class="btn btn-sm btn-primary flex-grow-1">Filter</button>
+                    <a href="{% url 'app_wallet_list' %}" class="btn btn-sm btn-phoenix-secondary">Reset</a>
+                </div>
+            </form>
         </div>
     </div>
 
     <div class="card shadow-sm border-0">
         <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-sm fs-9 mb-0">
+                <table class="table table-hover table-sm fs-9 mb-0">
                     <thead class="bg-body-tertiary">
                         <tr>
-                            <th class="ps-4">Order No</th>
+                            <th class="ps-4">Order &amp; Seller</th>
                             <th>Transaction Msg</th>
                             <th class="text-center">Credit</th>
                             <th class="text-center">Debit</th>
                             <th class="text-center">Balance</th>
-                            <th class="text-end pe-4">Date</th>
+                            <th class="text-end pe-4">Date (IST)</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for txn in transactions %}
                         <tr class="align-middle">
                             <td class="ps-4 py-3">
+                                {% if txn.order_id %}
+                                <a href="{% url 'order_detail' txn.order_id %}" class="fw-bold text-primary text-decoration-none d-block">{{ txn.orderno }}</a>
+                                {% else %}
                                 <div class="fw-bold text-primary">{{ txn.orderno }}</div>
-                                <small class="text-info">User ID: {{ txn.user_id }}</small>
+                                {% endif %}
+                                <small class="text-info">
+                                    {% if txn.user_id %}
+                                    <a href="{% url 'app_user_detail' txn.user_id %}" class="text-decoration-none">{{ txn.seller_name }} (#{{ txn.user_id }})</a>
+                                    {% else %}
+                                    {{ txn.seller_name }}
+                                    {% endif %}
+                                </small>
                             </td>
                             <td>
                                 <div class="d-flex flex-column">
@@ -42,24 +105,40 @@
                             </td>
                             <td class="text-center">
                                 {% if txn.credit > 0 %}
-                                <span class="text-success fw-bold">+₹{{ txn.credit }}</span>
+                                <span class="text-success fw-bold">+₹{{ txn.credit|floatformat:2 }}</span>
                                 {% else %}-{% endif %}
                             </td>
                             <td class="text-center">
                                 {% if txn.debit > 0 %}
-                                <span class="text-danger fw-bold">-₹{{ txn.debit }}</span>
+                                <span class="text-danger fw-bold">-₹{{ txn.debit|floatformat:2 }}</span>
                                 {% else %}-{% endif %}
                             </td>
-                            <td class="text-center fw-bold">₹{{ txn.balance }}</td>
-                            <td class="text-end pe-4 text-body-tertiary">{{ txn.created_at|date:"d M Y, H:i" }}</td>
+                            <td class="text-center fw-bold">₹{{ txn.balance|floatformat:2 }}</td>
+                            <td class="text-end pe-4 text-body-tertiary fs-10">{{ txn.created_at_ist }}</td>
                         </tr>
                         {% empty %}
-                        <tr><td colspan="6" class="text-center py-5">No wallet transactions found.</td></tr>
+                        <tr><td colspan="6" class="text-center py-5 text-body-tertiary">No wallet transactions found.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
         </div>
+        {% if transactions.has_other_pages %}
+        <div class="card-footer bg-body-emphasis d-flex justify-content-between align-items-center">
+            <span class="fs-10 text-body-tertiary">Showing {{ transactions.start_index }} to {{ transactions.end_index }} of {{ transactions.paginator.count }} entries</span>
+            <nav>
+                <ul class="pagination pagination-sm mb-0">
+                    {% if transactions.has_previous %}
+                    <li class="page-item"><a class="page-link" href="?page={{ transactions.previous_page_number }}&q={{ query }}&entry_type={{ selected_entry_type }}">Previous</a></li>
+                    {% endif %}
+                    <li class="page-item active"><span class="page-link">{{ transactions.number }} / {{ transactions.paginator.num_pages }}</span></li>
+                    {% if transactions.has_next %}
+                    <li class="page-item"><a class="page-link" href="?page={{ transactions.next_page_number }}&q={{ query }}&entry_type={{ selected_entry_type }}">Next</a></li>
+                    {% endif %}
+                </ul>
+            </nav>
+        </div>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

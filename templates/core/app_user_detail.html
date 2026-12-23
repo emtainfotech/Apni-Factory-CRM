@@ -556,6 +556,70 @@
 
                         <!-- Wallet & Credits Tab -->
                         <div class="tab-pane fade" id="wallet" role="tabpanel">
+                            <!-- 21-Day Payout & Return Window Overview -->
+                            <div class="card border border-success-subtle mb-4">
+                                <div class="card-header bg-body-tertiary py-2 d-flex justify-content-between align-items-center">
+                                    <h6 class="mb-0 fw-bold"><i class="fas fa-clock text-success me-2"></i>21-Day Payout &amp; Return Window</h6>
+                                    <a href="{% url 'payout_window_dashboard' %}?q={{ h_user.name }}" class="btn btn-xs btn-phoenix-success">View Full 21d Queue</a>
+                                </div>
+                                <div class="card-body p-3">
+                                    <div class="row g-2 mb-3 text-center fs-10">
+                                        <div class="col-6 col-md-3">
+                                            <div class="p-2 rounded bg-body-tertiary">
+                                                <span class="text-body-tertiary d-block">In 21-Day Window</span>
+                                                <strong class="text-warning fs-9">₹{{ payout_summary.in_window_amount|default:0|floatformat:2 }}</strong>
+                                            </div>
+                                        </div>
+                                        <div class="col-6 col-md-3">
+                                            <div class="p-2 rounded bg-body-tertiary">
+                                                <span class="text-body-tertiary d-block">Ready for Payout</span>
+                                                <strong class="text-success fs-9">₹{{ payout_summary.ready_21_amount|default:0|floatformat:2 }}</strong>
+                                            </div>
+                                        </div>
+                                        <div class="col-6 col-md-3">
+                                            <div class="p-2 rounded bg-body-tertiary">
+                                                <span class="text-body-tertiary d-block">Total Paid Out</span>
+                                                <strong class="text-primary fs-9">₹{{ payout_summary.paid_out_amount|default:0|floatformat:2 }}</strong>
+                                            </div>
+                                        </div>
+                                        <div class="col-6 col-md-3">
+                                            <div class="p-2 rounded bg-body-tertiary">
+                                                <span class="text-body-tertiary d-block">Next Payout Date</span>
+                                                <strong class="fs-9">{{ payout_summary.next_payout_date_ist|default:"Dispatch to Start" }}</strong>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {% if payout_settlements %}
+                                    <div class="table-responsive">
+                                        <table class="table table-sm fs-10 mb-0">
+                                            <thead>
+                                                <tr>
+                                                    <th>Order</th>
+                                                    <th>Window Progress</th>
+                                                    <th>Dispatched (IST)</th>
+                                                    <th>Payout Due</th>
+                                                    <th>Net Payable</th>
+                                                    <th>Status</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {% for st in payout_settlements %}
+                                                <tr>
+                                                    <td><a href="{% url 'order_detail' st.order_id %}" class="fw-bold text-decoration-none">{{ st.order_no }}</a></td>
+                                                    <td><span class="badge bg-{{ st.badge }}-subtle text-{{ st.badge }}">{{ st.status_label }}</span></td>
+                                                    <td>{{ st.dispatched_at_ist }}</td>
+                                                    <td>{{ st.payout_due_at_ist }}</td>
+                                                    <td class="fw-bold text-success">₹{{ st.effective_payable|floatformat:2 }}</td>
+                                                    <td>{{ st.settlement_status|upper }}</td>
+                                                </tr>
+                                                {% endfor %}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    {% endif %}
+                                </div>
+                            </div>
+
                             <h6 class="mb-3">Wallet History</h6>
                             <div class="table-responsive mb-4">
                                 <table class="table table-sm fs-9">

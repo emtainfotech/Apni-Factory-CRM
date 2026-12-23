@@ -9,7 +9,14 @@
             </a>
         </div>
         <div class="col">
-            <h2 class="mb-0">Buyer Profile: {{ cust.name }}</h2>
+            <h2 class="mb-0">Buyer Profile: {{ cust.name }} <span class="badge bg-primary-subtle text-primary fs-10">Buyer #{{ cust.id }}</span></h2>
+        </div>
+        <div class="col-auto d-flex gap-2">
+            {% if crm_customer %}
+            <a href="{% url 'customer_detail' crm_customer.id %}" class="btn btn-sm btn-phoenix-info">
+                <i class="fas fa-address-card me-1"></i>CRM Customer Record
+            </a>
+            {% endif %}
         </div>
     </div>
 
@@ -84,18 +91,56 @@
                     </div>
                     <div class="mb-3">
                         <label class="text-body-tertiary fs-9 fw-bold text-uppercase d-block mb-1">Registered Date</label>
-                        <p class="mb-0 text-body-highlight">{{ cust.created_at|date:"Y-m-d H:i" }} IST</p>
+                        <p class="mb-0 text-body-highlight">{{ registered_at_ist }}</p>
                     </div>
+                </div>
+            </div>
+
+            <!-- Assign Buyer to CRM Employee -->
+            <div class="card shadow-sm border-0 mb-4 border-top border-primary border-3">
+                <div class="card-body">
+                    <h6 class="card-title mb-2 fw-bold"><i class="fas fa-user-tie text-primary me-2"></i>CRM Employee Assignment</h6>
+                    <form method="POST">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="assign_buyer">
+                        <div class="d-flex gap-2">
+                            <select name="assigned_to" class="form-select form-select-sm">
+                                <option value="">-- Unassigned --</option>
+                                {% for emp in crm_employees %}
+                                <option value="{{ emp.id }}" {% if crm_customer and crm_customer.assigned_to_id == emp.id %}selected{% endif %}>
+                                    {{ emp.get_display_name }} ({{ emp.get_role_display }})
+                                </option>
+                                {% endfor %}
+                            </select>
+                            <button type="submit" class="btn btn-sm btn-primary text-nowrap">Save</button>
+                        </div>
+                    </form>
                 </div>
             </div>
 
             <!-- Activity Card -->
             <div class="card shadow-sm border-0 bg-primary-subtle text-primary">
                 <div class="card-body">
-                    <h5 class="card-title text-primary mb-3">Orders & Activity Summary</h5>
+                    <h5 class="card-title text-primary mb-3">Orders &amp; Activity Summary</h5>
                     <div class="d-flex justify-content-between mb-2">
                         <span>Total Orders:</span>
-                        <span class="fw-bold">{{ orders.count }}</span>
+                        <span class="fw-bold">{{ orders_count }}</span>
+                    </div>
+                    <div class="d-flex justify-content-between mb-2">
+                        <span>Paid Orders:</span>
+                        <span class="fw-bold text-success">{{ paid_orders_count }}</span>
+                    </div>
+                    <div class="d-flex justify-content-between mb-2">
+                        <span>Total Paid Spend:</span>
+                        <span class="fw-bold text-success">₹{{ total_spend|floatformat:2 }}</span>
+                    </div>
+                    <div class="d-flex justify-content-between mb-2">
+                        <span>Saved Addresses:</span>
+                        <span class="fw-bold">{{ addresses|length }}</span>
+                    </div>
+                    <div class="d-flex justify-content-between mb-0">
+                        <span>Support Tickets:</span>
+                        <span class="fw-bold">{{ buyer_tickets|length }}</span>
                     </div>
                 </div>
             </div>
@@ -107,10 +152,16 @@
                 <div class="card-header bg-body-tertiary p-0">
                     <ul class="nav nav-tabs border-0" id="buyerTabs" role="tablist">
                         <li class="nav-item">
-                            <button class="nav-link active py-3 px-4" id="addresses-tab" data-bs-toggle="tab" data-bs-target="#addresses" type="button" role="tab">Addresses</button>
+                            <button class="nav-link active py-3 px-4" id="addresses-tab" data-bs-toggle="tab" data-bs-target="#addresses" type="button" role="tab">Addresses ({{ addresses|length }})</button>
                         </li>
                         <li class="nav-item">
-                            <button class="nav-link py-3 px-4" id="orders-tab" data-bs-toggle="tab" data-bs-target="#orders" type="button" role="tab">Order History</button>
+                            <button class="nav-link py-3 px-4" id="orders-tab" data-bs-toggle="tab" data-bs-target="#orders" type="button" role="tab">Order History ({{ orders_count }})</button>
+                        </li>
+                        <li class="nav-item">
+                            <button class="nav-link py-3 px-4" id="gstprofile-tab" data-bs-toggle="tab" data-bs-target="#gstprofile" type="button" role="tab">GST Tax Profile</button>
+                        </li>
+                        <li class="nav-item">
+                            <button class="nav-link py-3 px-4" id="tickets-tab" data-bs-toggle="tab" data-bs-target="#tickets" type="button" role="tab">Tickets ({{ buyer_tickets|length }})</button>
                         </li>
                         <li class="nav-item">
                             <button class="nav-link py-3 px-4" id="whatsapp-tab" data-bs-toggle="tab" data-bs-target="#whatsapp" type="button" role="tab"><i class="fab fa-whatsapp text-success me-1"></i> WhatsApp Chat</button>
@@ -119,9 +170,23 @@
                 </div>
                 <div class="card-body">
                     <div class="tab-content" id="buyerTabsContent">
-                        
+
                         <!-- Addresses Tab -->
                         <div class="tab-pane fade show active" id="addresses" role="tabpanel">
+                            <div class="d-flex justify-content-between align-items-center mb-3">
+                                <h6 class="mb-0 fw-bold">Shipping &amp; Registered Addresses</h6>
+                                <button class="btn btn-xs btn-phoenix-primary" data-bs-toggle="modal" data-bs-target="#addAddressModal">
+                                    <i class="fas fa-plus me-1"></i>Add Shipping Address
+                                </button>
+                            </div>
+
+                            {% if h_buyer_row and h_buyer_row.gst_address %}
+                            <div class="alert alert-subtle-success border border-success-subtle mb-3 fs-10">
+                                <strong class="d-block text-success mb-1"><i class="fas fa-shield-alt me-1"></i>Verified GST Principal Address</strong>
+                                {{ h_buyer_row.gst_address }}
+                            </div>
+                            {% endif %}
+
                             {% for address in addresses %}
                             <div class="card shadow-sm border border-translucent mb-3 p-3 position-relative bg-light">
                                 <button class="btn btn-xs btn-link p-0 text-primary position-absolute end-0 top-0 mt-2 me-2" data-bs-toggle="modal" data-bs-target="#editAddressModal-{{ address.id }}">
@@ -140,30 +205,102 @@
                                 </div>
                             </div>
                             {% empty %}
-                            <div class="text-center py-5 text-muted">No shipping addresses registered for this buyer.</div>
+                            <div class="text-center py-4 text-muted">No checkout shipping addresses registered yet.</div>
                             {% endfor %}
                         </div>
 
                         <!-- Orders Tab -->
                         <div class="tab-pane fade" id="orders" role="tabpanel">
                             <div class="table-responsive">
-                                <table class="table table-sm fs-9">
+                                <table class="table table-hover table-sm fs-9">
                                     <thead>
                                         <tr>
                                             <th>Order No</th>
+                                            <th>Payment</th>
+                                            <th>Net Amount</th>
                                             <th>Grand Total</th>
-                                            <th>Date</th>
+                                            <th>Placed (IST)</th>
+                                            <th class="text-end">Action</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {% for order in orders %}
                                         <tr>
-                                            <td class="fw-bold"><a href="{% url 'order_detail' order.id %}">{{ order.orderno }}</a></td>
-                                            <td>₹{{ order.grandtotal }}</td>
-                                            <td>{{ order.created_at|date:"Y-m-d H:i" }}</td>
+                                            <td class="fw-bold"><a href="{% url 'order_detail' order.id %}" class="text-decoration-none">{{ order.orderno }}</a></td>
+                                            <td>
+                                                <span class="badge bg-{% if order.is_paid %}success{% else %}warning{% endif %}-subtle text-{% if order.is_paid %}success{% else %}warning{% endif %} fs-11">
+                                                    {{ order.payment_status }}
+                                                </span>
+                                            </td>
+                                            <td>₹{{ order.netamount|floatformat:2 }}</td>
+                                            <td class="fw-bold text-primary">₹{{ order.grandtotal|floatformat:2 }}</td>
+                                            <td class="fs-10">{{ order.created_at_ist }}</td>
+                                            <td class="text-end">
+                                                <a href="{% url 'order_detail' order.id %}" class="btn btn-xs btn-phoenix-primary">Inspect</a>
+                                            </td>
                                         </tr>
                                         {% empty %}
-                                        <tr><td colspan="3" class="text-center py-4 text-muted">No orders found.</td></tr>
+                                        <tr><td colspan="6" class="text-center py-4 text-muted">No orders found.</td></tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Extended GST Tax Profile Tab -->
+                        <div class="tab-pane fade" id="gstprofile" role="tabpanel">
+                            <div class="row g-3 fs-9 mb-3">
+                                <div class="col-6 col-md-4"><span class="text-body-tertiary fw-bold text-uppercase fs-10 d-block">GSTIN</span><strong>{{ cust.gstorpan|default:"-" }}</strong></div>
+                                <div class="col-6 col-md-4"><span class="text-body-tertiary fw-bold text-uppercase fs-10 d-block">Legal Name</span><strong>{{ h_buyer_row.gst_legal_name|default:"-" }}</strong></div>
+                                <div class="col-6 col-md-4"><span class="text-body-tertiary fw-bold text-uppercase fs-10 d-block">Trade Name</span>{{ h_buyer_row.gst_trade_name|default:"-" }}</div>
+                                <div class="col-6 col-md-4"><span class="text-body-tertiary fw-bold text-uppercase fs-10 d-block">GST Status</span>{{ h_buyer_row.gst_status|default:"-" }}</div>
+                                <div class="col-6 col-md-4"><span class="text-body-tertiary fw-bold text-uppercase fs-10 d-block">Taxpayer Type</span>{{ h_buyer_row.gst_taxpayer_type|default:"-" }}</div>
+                                <div class="col-6 col-md-4"><span class="text-body-tertiary fw-bold text-uppercase fs-10 d-block">Constitution</span>{{ h_buyer_row.gst_constitution|default:"-" }}</div>
+                                <div class="col-6 col-md-4"><span class="text-body-tertiary fw-bold text-uppercase fs-10 d-block">Registration Date</span>{{ h_buyer_row.gst_registration_date|default:"-" }}</div>
+                                <div class="col-6 col-md-4"><span class="text-body-tertiary fw-bold text-uppercase fs-10 d-block">E-Invoice Status</span>{{ h_buyer_row.gst_einvoice_status|default:"-" }}</div>
+                                <div class="col-6 col-md-4"><span class="text-body-tertiary fw-bold text-uppercase fs-10 d-block">Verified At (IST)</span>{{ gst_verified_at_ist }}</div>
+                                <div class="col-6 col-md-6"><span class="text-body-tertiary fw-bold text-uppercase fs-10 d-block">State / Central Jurisdiction</span>{{ h_buyer_row.gst_state_jurisdiction|default:"-" }} | {{ h_buyer_row.gst_central_jurisdiction|default:"-" }}</div>
+                                <div class="col-6 col-md-6"><span class="text-body-tertiary fw-bold text-uppercase fs-10 d-block">Nature of Business</span>{{ h_buyer_row.gst_nature_of_business|default:"-" }}</div>
+                                <div class="col-12"><span class="text-body-tertiary fw-bold text-uppercase fs-10 d-block">Full GST Principal Address</span>{{ h_buyer_row.gst_address|default:"-" }}</div>
+                            </div>
+                            {% if gst_address_items %}
+                            <hr>
+                            <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-2">Parsed GST Address Breakdown</h6>
+                            <div class="row g-2 fs-10">
+                                {% for lbl, val in gst_address_items %}
+                                <div class="col-6 col-md-4">
+                                    <div class="p-2 rounded bg-body-tertiary border border-translucent">
+                                        <span class="text-body-tertiary d-block">{{ lbl }}</span>
+                                        <span class="fw-semibold">{{ val }}</span>
+                                    </div>
+                                </div>
+                                {% endfor %}
+                            </div>
+                            {% endif %}
+                        </div>
+
+                        <!-- Tickets Tab -->
+                        <div class="tab-pane fade" id="tickets" role="tabpanel">
+                            <div class="table-responsive">
+                                <table class="table table-sm fs-9">
+                                    <thead>
+                                        <tr>
+                                            <th>Topic</th>
+                                            <th>Message</th>
+                                            <th>Admin Response</th>
+                                            <th>Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for t in buyer_tickets %}
+                                        <tr>
+                                            <td class="fw-bold">{{ t.topic }}</td>
+                                            <td>{{ t.msg }}</td>
+                                            <td class="text-success">{{ t.adminmsg|default:"-" }}</td>
+                                            <td><span class="badge bg-info-subtle text-info">{{ t.status }}</span></td>
+                                        </tr>
+                                        {% empty %}
+                                        <tr><td colspan="4" class="text-center py-4 text-muted">No support tickets submitted by this buyer.</td></tr>
                                         {% endfor %}
                                     </tbody>
                                 </table>
@@ -296,4 +433,70 @@
     </div>
 </div>
 {% endfor %}
+
+<!-- ADD ADDRESS MODAL -->
+<div class="modal fade" id="addAddressModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-primary py-3">
+                <h5 class="modal-title text-white fw-bold"><i class="fas fa-map-marker-alt me-2"></i>Add Shipping Address</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form method="POST">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="add_address">
+                <div class="modal-body p-4">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Recipient Name</label>
+                        <input type="text" name="name" class="form-control" value="{{ cust.name }}" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Phone No</label>
+                        <input type="text" name="phoneno" class="form-control" value="{{ cust.mobile|default:'' }}" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Landmark 1 / Address Line</label>
+                        <input type="text" name="landmark1" class="form-control" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Landmark 2</label>
+                        <input type="text" name="landmark2" class="form-control">
+                    </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-4">
+                            <label class="form-label fw-semibold">City</label>
+                            <input type="text" name="city" class="form-control" required>
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label fw-semibold">State</label>
+                            <input type="text" name="state" class="form-control" required>
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label fw-semibold">Pincode</label>
+                            <input type="text" name="pincode" class="form-control" required>
+                        </div>
+                    </div>
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <label class="form-label fw-semibold">Country</label>
+                            <input type="text" name="country" class="form-control" value="India" required>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label fw-semibold">Type</label>
+                            <select name="type" class="form-select">
+                                <option value="Work" selected>Work</option>
+                                <option value="Home">Home</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light border-top-0 py-3">
+                    <button type="button" class="btn btn-phoenix-secondary btn-sm px-4" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm px-4">Add Address</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
 {% endblock %}

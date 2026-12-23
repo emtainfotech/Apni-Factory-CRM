@@ -3,27 +3,74 @@
 
 {% block content %}
 <div class="mb-9">
-    <div class="row g-3 mb-4 align-items-center">
+    <div class="row g-3 mb-4 align-items-center justify-content-between">
         <div class="col">
             <h2 class="mb-0">Brand Management</h2>
-            <p class="text-body-tertiary mb-0">Browse all brands registered on the application</p>
+            <p class="text-body-tertiary mb-0">Inspect application brands, trademark status, linked company &amp; categories, product counts, and status controls.</p>
         </div>
-        <div class="col-auto">
-            <span class="badge badge-phoenix badge-phoenix-primary fs-8">App Brands</span>
+        <div class="col-auto d-flex gap-2">
+            <span class="badge badge-phoenix badge-phoenix-primary fs-9">Total: {{ total_brands }}</span>
+            <span class="badge badge-phoenix badge-phoenix-success fs-9">Active: {{ active_count }}</span>
+            <span class="badge badge-phoenix badge-phoenix-info fs-9">Registered TM: {{ registered_count }}</span>
+        </div>
+    </div>
+
+    {% if messages %}
+    <div class="mb-3">
+        {% for message in messages %}
+        <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
+            {{ message }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="card shadow-sm border-0 mb-4">
+        <div class="card-body p-3">
+            <form method="GET" class="row g-2 align-items-end">
+                <div class="col-12 col-md-5">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Search</label>
+                    <input type="search" name="q" value="{{ query }}" class="form-control form-control-sm" placeholder="Brand name, company name, trademark no...">
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Status</label>
+                    <select name="status" class="form-select form-select-sm">
+                        <option value="">All Statuses</option>
+                        <option value="1" {% if selected_status == '1' %}selected{% endif %}>Active</option>
+                        <option value="0" {% if selected_status == '0' %}selected{% endif %}>Inactive</option>
+                    </select>
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Trademark Type</label>
+                    <select name="tm_type" class="form-select form-select-sm">
+                        <option value="">All Types</option>
+                        <option value="registered" {% if selected_tm_type == 'registered' %}selected{% endif %}>Registered</option>
+                        <option value="processing" {% if selected_tm_type == 'processing' %}selected{% endif %}>Processing</option>
+                        <option value="unregistered" {% if selected_tm_type == 'unregistered' %}selected{% endif %}>Unregistered</option>
+                    </select>
+                </div>
+                <div class="col-12 col-md-2 d-flex gap-1">
+                    <button type="submit" class="btn btn-sm btn-primary flex-grow-1">Filter</button>
+                    <a href="{% url 'app_brand_list' %}" class="btn btn-sm btn-phoenix-secondary">Reset</a>
+                </div>
+            </form>
         </div>
     </div>
 
     <div class="card shadow-sm border-0">
         <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-sm fs-9 mb-0">
+                <table class="table table-hover table-sm fs-9 mb-0">
                     <thead class="bg-body-tertiary">
                         <tr>
-                            <th class="ps-4" style="width: 350px;">Brand Info</th>
-                            <th>Company</th>
-                            <th>Trademark No</th>
+                            <th class="ps-4" style="min-width: 260px;">Brand Info</th>
+                            <th>Company &amp; Category</th>
+                            <th>Trademark &amp; Registration</th>
+                            <th class="text-center">Products</th>
                             <th class="text-center">Status</th>
-                            <th class="text-end pe-4">Created Date</th>
+                            <th>Created (IST)</th>
+                            <th class="text-end pe-4">Action</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -32,32 +79,75 @@
                             <td class="ps-4 py-3">
                                 <div class="d-flex align-items-center">
                                     <div class="avatar avatar-xl me-3">
-                                        <img class="rounded" src="{{ brand.image_url }}" alt="{{ brand.name }}" style="object-fit: cover;" onerror="this.src='https://placehold.co/100x100?text=No+Logo'"/>
+                                        {% if brand.image_url %}
+                                        <img class="rounded border bg-white" src="{{ brand.image_url }}" alt="{{ brand.name }}" style="object-fit: cover;" onerror="this.src='https://placehold.co/100x100?text=No+Logo'"/>
+                                        {% else %}
+                                        <div class="rounded bg-primary-subtle text-primary fw-bold d-flex align-items-center justify-content-center h-100">{{ brand.name|slice:":1"|upper }}</div>
+                                        {% endif %}
                                     </div>
                                     <div>
                                         <div class="fw-bold text-primary mb-1">{{ brand.name }}</div>
-                                        <small class="text-info">ID: #{{ brand.id }}</small>
+                                        <small class="text-info">Brand #{{ brand.id }}</small>
                                     </div>
                                 </div>
                             </td>
-                            <td>{{ brand.company_name|default:"N/A" }}</td>
-                            <td><code>{{ brand.trademarkno }}</code></td>
+                            <td class="fs-10">
+                                {% if brand.company_id %}
+                                <a href="{% url 'app_company_detail' brand.company_id %}" class="fw-bold text-body-emphasis text-decoration-none d-block">{{ brand.company_name }}</a>
+                                {% else %}
+                                <div>{{ brand.company_name }}</div>
+                                {% endif %}
+                                <small class="text-body-tertiary">{{ brand.main_category_name }}</small>
+                            </td>
+                            <td class="fs-10">
+                                <div><code>{{ brand.trademarkno }}</code></div>
+                                <span class="badge bg-{{ brand.tm_badge }}-subtle text-{{ brand.tm_badge }} fs-11 mt-1">{{ brand.tm_label }}</span>
+                            </td>
                             <td class="text-center">
-                                {% if brand.status == 1 %}
+                                <span class="badge bg-primary-subtle text-primary">{{ brand.products_count }}</span>
+                            </td>
+                            <td class="text-center">
+                                {% if brand.is_active %}
                                 <span class="badge badge-phoenix badge-phoenix-success">Active</span>
                                 {% else %}
                                 <span class="badge badge-phoenix badge-phoenix-danger">Inactive</span>
                                 {% endif %}
                             </td>
-                            <td class="text-end pe-4 text-body-tertiary">{{ brand.created_at|date:"d M Y" }}</td>
+                            <td class="fs-10 text-body-tertiary">{{ brand.created_at_ist }}</td>
+                            <td class="text-end pe-4">
+                                <form method="POST" class="d-inline">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="toggle_status">
+                                    <input type="hidden" name="brand_id" value="{{ brand.id }}">
+                                    <button type="submit" class="btn btn-xs btn-phoenix-{% if brand.is_active %}warning{% else %}success{% endif %}">
+                                        {% if brand.is_active %}Deactivate{% else %}Activate{% endif %}
+                                    </button>
+                                </form>
+                            </td>
                         </tr>
                         {% empty %}
-                        <tr><td colspan="5" class="text-center py-5">No brands found.</td></tr>
+                        <tr><td colspan="7" class="text-center py-5 text-body-tertiary">No brands matched your criteria.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
         </div>
+        {% if brands.has_other_pages %}
+        <div class="card-footer bg-body-emphasis d-flex justify-content-between align-items-center">
+            <span class="fs-10 text-body-tertiary">Showing {{ brands.start_index }} to {{ brands.end_index }} of {{ brands.paginator.count }} brands</span>
+            <nav>
+                <ul class="pagination pagination-sm mb-0">
+                    {% if brands.has_previous %}
+                    <li class="page-item"><a class="page-link" href="?page={{ brands.previous_page_number }}&q={{ query }}&status={{ selected_status }}&tm_type={{ selected_tm_type }}">Previous</a></li>
+                    {% endif %}
+                    <li class="page-item active"><span class="page-link">{{ brands.number }} / {{ brands.paginator.num_pages }}</span></li>
+                    {% if brands.has_next %}
+                    <li class="page-item"><a class="page-link" href="?page={{ brands.next_page_number }}&q={{ query }}&status={{ selected_status }}&tm_type={{ selected_tm_type }}">Next</a></li>
+                    {% endif %}
+                </ul>
+            </nav>
+        </div>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

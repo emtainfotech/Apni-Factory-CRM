@@ -761,3 +761,237 @@ class CompanyProfileStaffAndAssignmentTests(TransactionTestCase):
         self.assertIn('Sagar Staff Member', emp_detail_html)
         self.assertIn('MANORAM PAINTS PRIVATE LIMITED', emp_detail_html)
         self.assertNotIn('12.50%', emp_detail_html)
+
+
+class PayoutWindowAndRefinedPagesTests(TransactionTestCase):
+    databases = {'default', 'hostinger_db'}
+
+    def _seed_tables(self):
+        from django.db import connections
+        conn = connections['hostinger_db']
+        ddl = """
+            DROP TABLE IF EXISTS seller_settlements;
+            DROP TABLE IF EXISTS seller_fulfilments;
+            DROP TABLE IF EXISTS order_tracks;
+            DROP TABLE IF EXISTS bank_details;
+            DROP TABLE IF EXISTS customer_addresses;
+            DROP TABLE IF EXISTS customeraddress;
+            DROP TABLE IF EXISTS customers;
+            DROP TABLE IF EXISTS advertisements;
+            DROP TABLE IF EXISTS sliders;
+            DROP TABLE IF EXISTS categories;
+            DROP TABLE IF EXISTS main_categories;
+            DROP TABLE IF EXISTS brands;
+            DROP TABLE IF EXISTS products;
+            DROP TABLE IF EXISTS tickets;
+            DROP TABLE IF EXISTS wallet;
+            DROP TABLE IF EXISTS faqs;
+            DROP TABLE IF EXISTS orders;
+            DROP TABLE IF EXISTS companies;
+            DROP TABLE IF EXISTS users;
+
+            CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT, created_at TEXT, updated_at TEXT);
+            CREATE TABLE companies (
+                id INTEGER PRIMARY KEY, name TEXT, status TEXT, created_at TEXT, updated_at TEXT,
+                user_id INTEGER, email TEXT, mobile TEXT, maincategory_id INTEGER, gst TEXT,
+                crn TEXT, minordervalue REAL, photo TEXT, logo TEXT, city TEXT, state TEXT, pincode TEXT,
+                comission REAL, restricted_city TEXT
+            );
+            CREATE TABLE orders (
+                id INTEGER PRIMARY KEY, parent_order_id INTEGER, orderno TEXT, grandtotal REAL, netamount REAL,
+                taxamount REAL, address TEXT, sellercouponamount REAL, admincouponamount REAL,
+                admincoupondetail TEXT, taxdetail TEXT, payment_status TEXT, paid_at TEXT,
+                customer_id INTEGER, user_id INTEGER, seller_id INTEGER, created_at TEXT, updated_at TEXT
+            );
+            CREATE TABLE customers (
+                id INTEGER PRIMARY KEY, name TEXT, email TEXT, mobile TEXT, whatsappno TEXT, gstorpan TEXT,
+                lastlogin TEXT, password TEXT, type TEXT, status TEXT, remember_token TEXT,
+                firebaseid TEXT, location TEXT, followers INTEGER, following INTEGER, image TEXT, otp INTEGER, regby TEXT,
+                gst_verified INTEGER, gst_legal_name TEXT, gst_trade_name TEXT, gst_status TEXT,
+                gst_taxpayer_type TEXT, gst_registration_date TEXT, gst_constitution TEXT,
+                gst_nature_of_business TEXT, gst_state_jurisdiction TEXT, gst_central_jurisdiction TEXT,
+                gst_einvoice_status TEXT, gst_address TEXT, gst_address_details TEXT, gst_verified_at TEXT,
+                gst_provider TEXT, created_at TEXT, updated_at TEXT
+            );
+            CREATE TABLE customer_addresses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, name TEXT, phoneno TEXT,
+                landmark1 TEXT, landmark2 TEXT, city TEXT, state TEXT, pincode TEXT, country TEXT,
+                location TEXT, identityname TEXT, type TEXT, created_at TEXT, updated_at TEXT
+            );
+            CREATE TABLE seller_settlements (
+                id INTEGER PRIMARY KEY, settlement_ref TEXT, parent_order_id INTEGER, order_id INTEGER,
+                seller_user_id INTEGER, company_id INTEGER, gross_order_amount REAL, commission_amount REAL,
+                commission_gst_amount REAL, tcs_amount REAL, total_platform_deduction REAL, net_seller_payable REAL,
+                seller_invoice_no TEXT, commission_invoice_no TEXT, disputed_hold_amount REAL,
+                approved_return_deduction REAL, payable_after_returns REAL, has_active_return INTEGER,
+                settlement_status TEXT, hold_until TEXT, dispatched_at TEXT, payout_due_at TEXT,
+                payout_reference TEXT, payout_mode TEXT, processed_at TEXT, notes TEXT, bank_snapshot_json TEXT,
+                created_at TEXT, updated_at TEXT
+            );
+            CREATE TABLE seller_fulfilments (id INTEGER PRIMARY KEY, order_id INTEGER, dispatched_at TEXT, seller_invoice_no TEXT, lr_number TEXT);
+            CREATE TABLE order_tracks (id INTEGER PRIMARY KEY, order_id INTEGER, created_at TEXT, invoiceno TEXT, lrno TEXT);
+            CREATE TABLE bank_details (id INTEGER PRIMARY KEY, user_id INTEGER, bankname TEXT, accountholder TEXT, accountno TEXT, ifsc TEXT, isprimary TEXT);
+            CREATE TABLE advertisements (id INTEGER PRIMARY KEY, name TEXT, content TEXT, file TEXT, user_id INTEGER, status TEXT, sequence INTEGER, screen TEXT, startdate TEXT, enddate TEXT, adminmsg TEXT, created_at TEXT, updated_at TEXT);
+            CREATE TABLE sliders (id INTEGER PRIMARY KEY, title TEXT, image TEXT, status TEXT, screen TEXT, startdate TEXT, enddate TEXT, company_id INTEGER, created_at TEXT, updated_at TEXT);
+            CREATE TABLE main_categories (id INTEGER PRIMARY KEY, name TEXT, title TEXT, image TEXT, status TEXT, sequence INTEGER, created_at TEXT);
+            CREATE TABLE categories (id INTEGER PRIMARY KEY, maincategory_id INTEGER, name TEXT, title TEXT, image TEXT, status TEXT, sequence INTEGER, created_at TEXT);
+            CREATE TABLE brands (id INTEGER PRIMARY KEY, company_id INTEGER, name TEXT, status TEXT, mid INTEGER, category_id INTEGER, image TEXT, trademarkno TEXT, type TEXT, adminresponse TEXT, created_at TEXT);
+            CREATE TABLE products (id INTEGER PRIMARY KEY, maincategory_id INTEGER, category_id INTEGER, brand_id INTEGER, company_id INTEGER, user_id INTEGER, status TEXT);
+            CREATE TABLE tickets (id INTEGER PRIMARY KEY, topic TEXT, msg TEXT, adminmsg TEXT, user_id INTEGER, status TEXT, created_at TEXT, updated_at TEXT);
+            CREATE TABLE wallet (id INTEGER PRIMARY KEY, user_id INTEGER, order_id INTEGER, orderno TEXT, value TEXT, commission REAL, refundtobuyer REAL, debit REAL, credit REAL, balance REAL, addby TEXT, msg TEXT, created_at TEXT, updated_at TEXT, creditcreated TEXT);
+            CREATE TABLE faqs (id INTEGER PRIMARY KEY, question TEXT, answer TEXT, status TEXT, created_at TEXT, updated_at TEXT);
+
+            INSERT INTO users (id, name, email) VALUES (10, 'Malak Owner', 'malak@test.in');
+            INSERT INTO companies (id, name, status, user_id, maincategory_id, minordervalue, comission) VALUES (5, 'Malak Paints', '1', 10, 1, 1000, 10);
+            INSERT INTO orders (id, orderno, grandtotal, netamount, taxamount, payment_status, customer_id, user_id, created_at) VALUES
+                (201, 'AF2026120101', 1180.0, 1000.0, 180.0, 'Paid', 1102, 10, '2026-12-01 10:00:00'),
+                (202, 'AF2026121502', 590.0, 500.0, 90.0, 'Paid', 1102, 10, '2026-12-15 10:00:00');
+            INSERT INTO customers (
+                id, name, email, mobile, whatsappno, gstorpan, gst_verified, gst_legal_name,
+                gst_trade_name, gst_status, gst_taxpayer_type, gst_registration_date,
+                gst_address, gst_address_details, gst_verified_at, gst_provider, created_at
+            ) VALUES (
+                1102, 'Jai Maa Shantosi Soap centre', 'patelarun1413@gmail.com', '7623847471', '7623847471',
+                '23AAACA3622K1ZV', 1, 'JAI MAA SHANTOSI TRADERS', 'Jai Maa Shantosi Soap centre',
+                'Active', 'Regular', '2021-06-01', 'INDORE, MP - 452010',
+                '{"full": "INDORE, MP - 452010", "city": "INDORE", "pincode": "452010"}',
+                '2026-12-22 10:00:00', 'sprintverify', '2026-12-21 14:32:00'
+            );
+            INSERT INTO bank_details (id, user_id, bankname, accountholder, accountno, ifsc, isprimary) VALUES
+                (1, 10, 'HDFC Bank', 'Malak Paints', '502000123456', 'HDFC0001234', '1');
+            INSERT INTO seller_settlements (
+                id, settlement_ref, parent_order_id, order_id, seller_user_id, company_id,
+                gross_order_amount, commission_amount, commission_gst_amount, tcs_amount, total_platform_deduction,
+                net_seller_payable, seller_invoice_no, commission_invoice_no, disputed_hold_amount,
+                approved_return_deduction, payable_after_returns, has_active_return, settlement_status,
+                dispatched_at, payout_due_at, created_at, updated_at
+            ) VALUES
+                (1, 'SETTLE-2026-MATURED1', 201, 201, 10, 5, 1180.0, 100.0, 18.0, 5.0, 123.0, 1057.0, 'INV-201', 'COMM-201', 0, 0, 1057.0, 0, 'on_hold', '2026-12-01 00:00:00', '2026-12-22 00:00:00', '2026-12-01 00:00:00', '2026-12-01 00:00:00'),
+                (2, 'SETTLE-2026-ACTIVE21', 202, 202, 10, 5, 590.0, 50.0, 9.0, 2.5, 61.5, 528.5, 'INV-202', 'COMM-202', 0, 0, 528.5, 0, 'on_hold', '2026-12-18 00:00:00', '2027-01-08 00:00:00', '2026-12-18 00:00:00', '2026-12-18 00:00:00');
+            INSERT INTO main_categories (id, name, title, image, status, sequence) VALUES (1, 'Chemicals', 'Industrial', '', '1', 1);
+            INSERT INTO categories (id, maincategory_id, name, title, image, status, sequence) VALUES (6, 1, 'Solvents', 'Cleaners', '', '1', 1);
+            INSERT INTO advertisements (id, name, content, file, user_id, status, sequence, screen, startdate, enddate) VALUES
+                (6, 'Goyal Promo', '6', 'banners/goyal.png', 10, '1', 1, 'CategoryScreen', '2026-06-23', '2026-12-30');
+            INSERT INTO sliders (id, title, image, status, screen, startdate, enddate, company_id) VALUES
+                (3, 'Malak Slider', 'sliders/m.png', '1', 'Home', '2026-06-23', '2026-12-30', 5);
+            INSERT INTO brands (id, company_id, name, status, mid, category_id, image, trademarkno, type) VALUES
+                (7, 5, 'Malak Silk', '1', 1, 6, '', '', '');
+            INSERT INTO products (id, maincategory_id, category_id, brand_id, company_id, user_id, status) VALUES (99, 1, 6, 7, 5, 10, '1');
+            INSERT INTO tickets (id, topic, msg, adminmsg, user_id, status, created_at) VALUES (12, 'Dispatch Query', 'When will LR update?', '', 10, 'Open', '2026-12-22 09:00:00');
+            INSERT INTO wallet (id, user_id, order_id, orderno, value, commission, refundtobuyer, debit, credit, balance, addby, msg, created_at) VALUES
+                (4, 10, 201, 'AF2026120101', '1057', 100, 0, 0, 1057, 1057, 'System', 'Order Payout Credit', '2026-12-22 09:30:00');
+            INSERT INTO faqs (id, question, answer, status, updated_at) VALUES (8, 'How fast is payout?', '21 days from dispatch.', '1', '2026-12-22 09:30:00');
+        """
+        with conn.cursor() as cur:
+            for stmt in ddl.split(';'):
+                if stmt.strip():
+                    cur.execute(stmt.strip())
+
+    def test_payout_window_and_refined_crm_pages(self):
+        from datetime import datetime, timezone as dt_utc
+        from authentication.models import User
+        from core.models import Customer, TicketInternalNote
+        from core.services.settlement_window_service import fetch_settlements_with_21d_window, sync_21day_eligibility_crm
+
+        self._seed_tables()
+        admin_user = User.objects.create_superuser(username='crmadmin2', email='admin2@crm.in', password='pw', role='admin')
+        emp_user = User.objects.create_user(username='emp2', first_name='Neha', last_name='Patel', email='neha@crm.in', password='pw', role='employee', is_employee_active=True)
+
+        fixed_now = datetime(2026, 12, 23, 12, 0, tzinfo=dt_utc.utc)
+        promoted = sync_21day_eligibility_crm(now_dt=fixed_now)
+        self.assertEqual(promoted, 1)
+
+        rows, summary = fetch_settlements_with_21d_window(now_dt=fixed_now)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(summary['ready_21_count'], 1)
+        self.assertEqual(summary['in_window_count'], 1)
+        self.assertAlmostEqual(summary['ready_21_amount'], 1057.0)
+
+        self.client.force_login(admin_user)
+
+        # 1. 21-Day Payout Window Dashboard, update UTR, and CSV Export
+        pw_resp = self.client.get(reverse('payout_window_dashboard'))
+        self.assertEqual(pw_resp.status_code, 200)
+        pw_html = pw_resp.content.decode('utf-8')
+        self.assertIn('SETTLE-2026-MATURED1', pw_html)
+        self.assertIn('HDFC0001234', pw_html)
+
+        upd_resp = self.client.post(reverse('payout_window_dashboard'), {
+            'action': 'update_settlement_status',
+            'settlement_id': '1',
+            'settlement_status': 'completed',
+            'payout_mode': 'NEFT/IMPS',
+            'payout_reference': 'UTR99887766',
+        })
+        self.assertEqual(upd_resp.status_code, 302)
+
+        csv_resp = self.client.get(reverse('payout_window_export_csv'))
+        self.assertEqual(csv_resp.status_code, 200)
+        self.assertIn('UTR99887766', csv_resp.content.decode('utf-8'))
+
+        # 2. App Buyers List, Bulk Assign, & Extended Buyer Profile
+        buyers_resp = self.client.get(reverse('app_customer_list') + '?gst_status=verified')
+        self.assertEqual(buyers_resp.status_code, 200)
+        buyers_html = buyers_resp.content.decode('utf-8')
+        self.assertIn('Jai Maa Shantosi Soap centre', buyers_html)
+        self.assertIn('2 Orders', buyers_html)
+
+        bulk_buyer_assign = self.client.post(reverse('app_customer_list'), {
+            'action': 'bulk_assign_buyers',
+            'customer_ids': ['1102'],
+            'bulk_assigned_to': str(emp_user.id),
+        })
+        self.assertEqual(bulk_buyer_assign.status_code, 302)
+        self.assertTrue(Customer.objects.filter(phone='7623847471', assigned_to=emp_user).exists())
+
+        buyer_detail = self.client.get(reverse('app_customer_detail', args=[1102]))
+        self.assertEqual(buyer_detail.status_code, 200)
+        self.assertIn('JAI MAA SHANTOSI TRADERS', buyer_detail.content.decode('utf-8'))
+
+        add_addr = self.client.post(reverse('app_customer_detail', args=[1102]), {
+            'action': 'add_address',
+            'name': 'Jai Maa Dispatch',
+            'phoneno': '7623847471',
+            'landmark1': 'Plot 5',
+            'city': 'INDORE',
+            'state': 'MP',
+            'pincode': '452010',
+        })
+        self.assertEqual(add_addr.status_code, 302)
+
+        # 3. Refined Banners, Sliders, Brands, Categories, Tickets, Wallet, FAQs
+        banners_resp = self.client.get(reverse('banner_list') + '?status=1')
+        self.assertEqual(banners_resp.status_code, 200)
+        self.assertIn('Goyal Promo', banners_resp.content.decode('utf-8'))
+
+        sliders_resp = self.client.get(reverse('slider_list'))
+        self.assertEqual(sliders_resp.status_code, 200)
+        self.assertIn('Malak Slider', sliders_resp.content.decode('utf-8'))
+
+        brands_resp = self.client.get(reverse('app_brand_list'))
+        self.assertEqual(brands_resp.status_code, 200)
+        brands_html = brands_resp.content.decode('utf-8')
+        self.assertIn('Malak Silk', brands_html)
+        self.assertIn('Unregistered', brands_html)
+
+        cat_resp = self.client.get(reverse('app_category_list'))
+        self.assertEqual(cat_resp.status_code, 200)
+        self.assertIn('Chemicals', cat_resp.content.decode('utf-8'))
+
+        ticket_post = self.client.post(reverse('app_ticket_list'), {
+            'action': 'reply_ticket',
+            'ticket_id': '12',
+            'status': 'Closed',
+            'adminmsg': 'LR 5566 shared',
+            'internal_note': 'Called transporter',
+        })
+        self.assertEqual(ticket_post.status_code, 302)
+        self.assertTrue(TicketInternalNote.objects.filter(ticket_id=12, note='Called transporter').exists())
+
+        wallet_resp = self.client.get(reverse('app_wallet_list'))
+        self.assertEqual(wallet_resp.status_code, 200)
+        self.assertIn('1057.00', wallet_resp.content.decode('utf-8'))
+
+        faq_resp = self.client.get(reverse('app_faq_list'))
+        self.assertEqual(faq_resp.status_code, 200)
+        self.assertIn('How fast is payout?', faq_resp.content.decode('utf-8'))

@@ -2,26 +2,43 @@
 
 {% block content %}
 <div class="mb-9">
-    <div class="row g-3 mb-4">
-        <div class="col-auto">
-            <h2 class="mb-0">App Buyers</h2>
-            <p class="text-body-tertiary mb-0">Browse and inspect remote registered application customers/buyers synced from the App Database.</p>
+    <div class="row g-3 mb-4 align-items-center justify-content-between">
+        <div class="col">
+            <h2 class="mb-0">App Buyers Directory</h2>
+            <p class="text-body-tertiary mb-0">Inspect registered application buyers, live GST verification status, order volume, and CRM employee assignments.</p>
+        </div>
+        <div class="col-auto d-flex flex-wrap gap-2">
+            <span class="badge badge-phoenix badge-phoenix-primary fs-9">Total: {{ total_buyers }}</span>
+            <span class="badge badge-phoenix badge-phoenix-success fs-9">GST Verified: {{ verified_count }}</span>
+            <span class="badge badge-phoenix badge-phoenix-danger fs-9">Unverified: {{ unverified_count }}</span>
+            <span class="badge badge-phoenix badge-phoenix-info fs-9">With Orders: {{ with_orders_count }}</span>
+            <span class="badge badge-phoenix badge-phoenix-secondary fs-9">Assigned: {{ assigned_count }}</span>
         </div>
     </div>
 
-    <!-- Overhauled External Customer Directory Card -->
+    {% if messages %}
+    <div class="mb-3">
+        {% for message in messages %}
+        <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
+            {{ message }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
     <div class="card shadow-sm border-0">
         <div class="card-body p-0">
             <div class="p-4 border-bottom border-translucent">
-                <form class="row g-3 align-items-center" id="customer-filter-form" onsubmit="return false;">
-                    <div class="col-12 col-md-8">
-                        <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Search App Buyers</label>
+                <form class="row g-2 align-items-end" id="customer-filter-form" method="GET">
+                    <div class="col-12 col-lg-4">
+                        <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Search App Buyers</label>
                         <div class="search-box position-relative">
-                            <input class="form-control rounded-pill ps-5" 
-                                   type="search" 
-                                   name="q" 
+                            <input class="form-control form-control-sm rounded-pill ps-5"
+                                   type="search"
+                                   name="q"
                                    value="{{ query|default:'' }}"
-                                   placeholder="Search by name, email or phone number..."
+                                   placeholder="Search name, email, phone, WhatsApp, GSTIN..."
                                    hx-get="{% url 'app_customer_list' %}"
                                    hx-trigger="keyup changed delay:500ms"
                                    hx-target="#app-customer-table-wrapper"
@@ -30,8 +47,71 @@
                             <span class="fas fa-search search-box-icon position-absolute top-50 translate-middle-y ms-3 text-body-tertiary"></span>
                         </div>
                     </div>
-                    <div class="col-12 col-md-4 d-flex align-items-end justify-content-center pb-2">
-                        <div class="spinner-border spinner-border-sm text-primary htmx-indicator" role="status" id="app-spinner"></div>
+                    <div class="col-6 col-md-3 col-lg-2">
+                        <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">GST Status</label>
+                        <select class="form-select form-select-sm" name="gst_status"
+                                hx-get="{% url 'app_customer_list' %}"
+                                hx-trigger="change"
+                                hx-target="#app-customer-table-wrapper"
+                                hx-include="#customer-filter-form"
+                                hx-indicator="#app-spinner">
+                            <option value="">All GST</option>
+                            <option value="verified" {% if selected_gst == 'verified' %}selected{% endif %}>GST Verified</option>
+                            <option value="unverified" {% if selected_gst == 'unverified' %}selected{% endif %}>Unverified (Blocked)</option>
+                        </select>
+                    </div>
+                    <div class="col-6 col-md-3 col-lg-2">
+                        <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Orders</label>
+                        <select class="form-select form-select-sm" name="orders_filter"
+                                hx-get="{% url 'app_customer_list' %}"
+                                hx-trigger="change"
+                                hx-target="#app-customer-table-wrapper"
+                                hx-include="#customer-filter-form"
+                                hx-indicator="#app-spinner">
+                            <option value="">All Buyers</option>
+                            <option value="with_orders" {% if selected_orders_filter == 'with_orders' %}selected{% endif %}>Has Orders</option>
+                            <option value="no_orders" {% if selected_orders_filter == 'no_orders' %}selected{% endif %}>No Orders Yet</option>
+                        </select>
+                    </div>
+                    <div class="col-6 col-md-3 col-lg-3">
+                        <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Assigned Employee</label>
+                        <select class="form-select form-select-sm" name="assigned_to"
+                                hx-get="{% url 'app_customer_list' %}"
+                                hx-trigger="change"
+                                hx-target="#app-customer-table-wrapper"
+                                hx-include="#customer-filter-form"
+                                hx-indicator="#app-spinner">
+                            <option value="">All Employees</option>
+                            <option value="unassigned" {% if selected_assigned_to == 'unassigned' %}selected{% endif %}>Unassigned Only</option>
+                            {% for emp in crm_employees %}
+                            <option value="{{ emp.id }}" {% if selected_assigned_to == emp.id|stringformat:"s" %}selected{% endif %}>{{ emp.get_display_name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-6 col-md-3 col-lg-1 d-flex justify-content-end align-items-center">
+                        <div class="spinner-border spinner-border-sm text-primary htmx-indicator me-2" role="status" id="app-spinner"></div>
+                        <button type="submit" class="btn btn-sm btn-primary w-100">Go</button>
+                    </div>
+                </form>
+
+                <!-- Bulk Assign Toolbar -->
+                <form method="POST" id="bulkAssignBuyerForm" class="row g-2 align-items-center mt-3 pt-3 border-top border-translucent">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="bulk_assign_buyers">
+                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                    <div class="col-auto">
+                        <span class="fs-10 fw-bold text-uppercase text-body-tertiary"><i class="fas fa-user-check text-primary me-1"></i>Bulk Assign Buyers:</span>
+                    </div>
+                    <div class="col-12 col-sm-5 col-md-4 col-lg-3">
+                        <select name="bulk_assigned_to" class="form-select form-select-sm">
+                            <option value="">-- Unassign Selected --</option>
+                            {% for emp in crm_employees %}
+                            <option value="{{ emp.id }}">{{ emp.get_display_name }} ({{ emp.get_role_display }})</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-auto">
+                        <button type="submit" class="btn btn-sm btn-phoenix-primary">Apply to Selected</button>
                     </div>
                 </form>
             </div>
@@ -43,4 +123,17 @@
         </div>
     </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const selectAll = document.getElementById('selectAllBuyers');
+    if (selectAll) {
+        selectAll.addEventListener('change', function () {
+            document.querySelectorAll('.buyer-checkbox').forEach(cb => {
+                cb.checked = selectAll.checked;
+            });
+        });
+    }
+});
+</script>
 {% endblock %}

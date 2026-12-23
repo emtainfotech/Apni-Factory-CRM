@@ -1,0 +1,286 @@
+{% extends 'core/base.html' %}
+{% load static %}
+
+{% block content %}
+<div class="mb-9">
+    <div class="row g-3 mb-4 align-items-center justify-content-between">
+        <div class="col">
+            <h2 class="mb-0">21-Day Seller Payout &amp; Return Window</h2>
+            <p class="text-body-tertiary mb-0">Live 21-day maturity countdown from dispatch date, return holds, deductions, and UTR payout disbursement.</p>
+        </div>
+        <div class="col-auto d-flex flex-wrap gap-2">
+            <form method="POST" class="d-inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="sync_21d_eligibility">
+                <button type="submit" class="btn btn-sm btn-phoenix-success">
+                    <i class="fas fa-sync-alt me-1"></i>Sync 21-Day Eligibility
+                </button>
+            </form>
+            <a href="{% url 'payout_window_export_csv' %}?q={{ query }}&window_stage={{ selected_stage }}&settlement_status={{ selected_status }}" class="btn btn-sm btn-phoenix-primary">
+                <i class="fas fa-file-csv me-1"></i>Export CSV
+            </a>
+        </div>
+    </div>
+
+    {% if messages %}
+    <div class="mb-3">
+        {% for message in messages %}
+        <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
+            {{ message }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <!-- 21-Day Summary KPIs -->
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-4 col-xl">
+            <a href="{% url 'payout_window_dashboard' %}?window_stage=in_window" class="card border-0 shadow-sm text-decoration-none h-100 {% if selected_stage == 'in_window' %}border border-warning{% endif %}">
+                <div class="card-body py-3">
+                    <span class="fs-11 fw-bold text-uppercase text-warning d-block mb-1">In 21-Day Window</span>
+                    <h4 class="mb-0 fw-bolder text-body-emphasis">₹{{ summary.in_window_amount|floatformat:2 }}</h4>
+                    <small class="text-body-tertiary">{{ summary.in_window_count }} order(s) counting down</small>
+                </div>
+            </a>
+        </div>
+        <div class="col-6 col-md-4 col-xl">
+            <a href="{% url 'payout_window_dashboard' %}?window_stage=ready_21" class="card border-0 shadow-sm text-decoration-none h-100 {% if selected_stage == 'ready_21' %}border border-success{% endif %}">
+                <div class="card-body py-3">
+                    <span class="fs-11 fw-bold text-uppercase text-success d-block mb-1">Matured / Ready (21d+)</span>
+                    <h4 class="mb-0 fw-bolder text-success">₹{{ summary.ready_21_amount|floatformat:2 }}</h4>
+                    <small class="text-body-tertiary">{{ summary.ready_21_count }} eligible / processing</small>
+                </div>
+            </a>
+        </div>
+        <div class="col-6 col-md-4 col-xl">
+            <a href="{% url 'payout_window_dashboard' %}?window_stage=return_hold" class="card border-0 shadow-sm text-decoration-none h-100 {% if selected_stage == 'return_hold' %}border border-danger{% endif %}">
+                <div class="card-body py-3">
+                    <span class="fs-11 fw-bold text-uppercase text-danger d-block mb-1">Return / Dispute Hold</span>
+                    <h4 class="mb-0 fw-bolder text-danger">₹{{ summary.return_hold_amount|floatformat:2 }}</h4>
+                    <small class="text-body-tertiary">{{ summary.return_hold_count }} order(s) on hold</small>
+                </div>
+            </a>
+        </div>
+        <div class="col-6 col-md-4 col-xl">
+            <a href="{% url 'payout_window_dashboard' %}?window_stage=paid_out" class="card border-0 shadow-sm text-decoration-none h-100 {% if selected_stage == 'paid_out' %}border border-primary{% endif %}">
+                <div class="card-body py-3">
+                    <span class="fs-11 fw-bold text-uppercase text-primary d-block mb-1">Total Paid Out</span>
+                    <h4 class="mb-0 fw-bolder text-primary">₹{{ summary.paid_out_amount|floatformat:2 }}</h4>
+                    <small class="text-body-tertiary">{{ summary.paid_out_count }} disbursed | Next: {{ summary.next_payout_date_ist }}</small>
+                </div>
+            </a>
+        </div>
+        <div class="col-6 col-md-4 col-xl">
+            <a href="{% url 'payout_window_dashboard' %}?window_stage=awaiting_dispatch" class="card border-0 shadow-sm text-decoration-none h-100 {% if selected_stage == 'awaiting_dispatch' %}border border-secondary{% endif %}">
+                <div class="card-body py-3">
+                    <span class="fs-11 fw-bold text-uppercase text-body-tertiary d-block mb-1">Awaiting Dispatch</span>
+                    <h4 class="mb-0 fw-bolder text-body-emphasis">₹{{ summary.awaiting_dispatch_amount|floatformat:2 }}</h4>
+                    <small class="text-body-tertiary">{{ summary.awaiting_dispatch_count }} awaiting seller dispatch</small>
+                </div>
+            </a>
+        </div>
+    </div>
+
+    <!-- Filter Bar -->
+    <div class="card shadow-sm border-0 mb-4">
+        <div class="card-body p-3">
+            <form method="GET" class="row g-2 align-items-end">
+                <div class="col-12 col-md-4">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Search</label>
+                    <input type="search" name="q" value="{{ query }}" class="form-control form-control-sm" placeholder="Settlement ref, order no, seller/company, invoice, UTR...">
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">21-Day Window Stage</label>
+                    <select name="window_stage" class="form-select form-select-sm">
+                        <option value="">All Window Stages</option>
+                        <option value="awaiting_dispatch" {% if selected_stage == 'awaiting_dispatch' %}selected{% endif %}>Awaiting Dispatch</option>
+                        <option value="in_window" {% if selected_stage == 'in_window' %}selected{% endif %}>In 21-Day Window</option>
+                        <option value="ready_21" {% if selected_stage == 'ready_21' %}selected{% endif %}>Matured / Ready for Payout</option>
+                        <option value="return_hold" {% if selected_stage == 'return_hold' %}selected{% endif %}>Return Hold</option>
+                        <option value="paid_out" {% if selected_stage == 'paid_out' %}selected{% endif %}>Paid Out</option>
+                    </select>
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Settlement Status</label>
+                    <select name="settlement_status" class="form-select form-select-sm">
+                        <option value="">All Statuses</option>
+                        <option value="pending" {% if selected_status == 'pending' %}selected{% endif %}>Pending</option>
+                        <option value="on_hold" {% if selected_status == 'on_hold' %}selected{% endif %}>On Hold</option>
+                        <option value="eligible" {% if selected_status == 'eligible' %}selected{% endif %}>Eligible</option>
+                        <option value="processing" {% if selected_status == 'processing' %}selected{% endif %}>Processing</option>
+                        <option value="completed" {% if selected_status == 'completed' %}selected{% endif %}>Completed</option>
+                    </select>
+                </div>
+                <div class="col-12 col-md-2 d-flex gap-1">
+                    <button type="submit" class="btn btn-sm btn-primary flex-grow-1">Filter</button>
+                    <a href="{% url 'payout_window_dashboard' %}" class="btn btn-sm btn-phoenix-secondary">Reset</a>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Settlements Table -->
+    <div class="card shadow-sm border-0">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover fs-9 mb-0">
+                    <thead class="bg-body-tertiary">
+                        <tr>
+                            <th class="ps-3">Settlement / Order</th>
+                            <th>Company / Seller</th>
+                            <th style="min-width: 220px;">21-Day Countdown Progress</th>
+                            <th>Dispatch &amp; Due Date</th>
+                            <th>Financial Breakdown</th>
+                            <th>Payout / Bank</th>
+                            <th class="text-end pe-3">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for st in page_obj %}
+                        <tr class="align-middle">
+                            <td class="ps-3 py-3">
+                                <div class="fw-bold text-primary">{{ st.settlement_ref }}</div>
+                                <div class="fs-10">
+                                    Order: <a href="{% url 'order_detail' st.order_id %}" class="fw-semibold text-decoration-none">{{ st.order_no }}</a>
+                                </div>
+                                <div class="fs-11 text-body-tertiary">Inv: {{ st.seller_invoice_no }} &bull; LR: {{ st.lr_number }}</div>
+                            </td>
+                            <td>
+                                {% if st.company_id %}
+                                <a href="{% url 'app_company_detail' st.company_id %}" class="fw-bold text-body-emphasis text-decoration-none d-block">{{ st.company_name }}</a>
+                                {% else %}
+                                <div class="fw-bold">{{ st.company_name }}</div>
+                                {% endif %}
+                                <small class="text-body-tertiary">Seller #{{ st.seller_user_id }}</small>
+                            </td>
+                            <td>
+                                <div class="d-flex justify-content-between fs-11 fw-bold mb-1">
+                                    <span class="text-{{ st.badge }}">{{ st.status_label }}</span>
+                                    <span>{{ st.days_elapsed }}/21d</span>
+                                </div>
+                                <div class="progress" style="height: 6px;">
+                                    <div class="progress-bar bg-{{ st.badge }}" role="progressbar" style="width: {{ st.progress_percent }}%;"></div>
+                                </div>
+                                {% if st.has_active_return %}
+                                <span class="badge bg-danger-subtle text-danger fs-11 mt-1"><i class="fas fa-undo me-1"></i>Active Return Hold</span>
+                                {% endif %}
+                            </td>
+                            <td class="fs-10">
+                                <div><span class="text-body-tertiary">Dispatched:</span> <strong>{{ st.dispatched_at_ist }}</strong></div>
+                                <div><span class="text-body-tertiary">Payout Due:</span> <strong class="text-primary">{{ st.payout_due_at_ist }}</strong></div>
+                            </td>
+                            <td class="fs-10">
+                                <div>Gross: <strong>₹{{ st.gross_order_amount|floatformat:2 }}</strong></div>
+                                <div class="text-danger">Comm + GST + TCS: -₹{{ st.commission_amount|floatformat:2 }} / -₹{{ st.commission_gst_amount|floatformat:2 }} / -₹{{ st.tcs_amount|floatformat:2 }}</div>
+                                {% if st.approved_return_deduction > 0 or st.disputed_hold_amount > 0 %}
+                                <div class="text-warning">Hold/Ret: ₹{{ st.disputed_hold_amount|floatformat:2 }} / ₹{{ st.approved_return_deduction|floatformat:2 }}</div>
+                                {% endif %}
+                                <div class="fw-bolder text-success mt-1">Net Payable: ₹{{ st.effective_payable|floatformat:2 }}</div>
+                            </td>
+                            <td class="fs-10">
+                                <span class="badge badge-phoenix badge-phoenix-{{ st.badge }} text-uppercase mb-1">{{ st.settlement_status }}</span>
+                                {% if st.payout_reference %}
+                                <div class="fw-bold text-success">UTR: {{ st.payout_reference }}</div>
+                                {% endif %}
+                                {% if st.bank_info.accountno %}
+                                <div class="text-body-tertiary">A/C: {{ st.bank_info.accountno }} ({{ st.bank_info.ifsc }})</div>
+                                {% endif %}
+                            </td>
+                            <td class="text-end pe-3">
+                                <div class="d-flex justify-content-end gap-1">
+                                    <button class="btn btn-xs btn-phoenix-primary" data-bs-toggle="modal" data-bs-target="#updateSettlementModal-{{ st.id }}">
+                                        <i class="fas fa-edit me-1"></i>Payout
+                                    </button>
+                                    <a href="{% url 'order_detail' st.order_id %}" class="btn btn-xs btn-phoenix-secondary" title="View Order">
+                                        <i class="fas fa-eye"></i>
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="7" class="text-center py-5 text-body-tertiary">No settlement records found matching criteria.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        {% if page_obj.has_other_pages %}
+        <div class="card-footer bg-body-emphasis d-flex justify-content-between align-items-center">
+            <span class="fs-10 text-body-tertiary">Showing {{ page_obj.start_index }} to {{ page_obj.end_index }} of {{ page_obj.paginator.count }} settlements</span>
+            <nav>
+                <ul class="pagination pagination-sm mb-0">
+                    {% if page_obj.has_previous %}
+                    <li class="page-item"><a class="page-link" href="?page={{ page_obj.previous_page_number }}&q={{ query }}&window_stage={{ selected_stage }}&settlement_status={{ selected_status }}">Previous</a></li>
+                    {% endif %}
+                    <li class="page-item active"><span class="page-link">{{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span></li>
+                    {% if page_obj.has_next %}
+                    <li class="page-item"><a class="page-link" href="?page={{ page_obj.next_page_number }}&q={{ query }}&window_stage={{ selected_stage }}&settlement_status={{ selected_status }}">Next</a></li>
+                    {% endif %}
+                </ul>
+            </nav>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+{% for st in page_obj %}
+<div class="modal fade" id="updateSettlementModal-{{ st.id }}" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-primary py-3">
+                <h5 class="modal-title text-white fw-bold"><i class="fas fa-balance-scale me-2"></i>Update Settlement: {{ st.settlement_ref }}</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form method="POST">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="update_settlement_status">
+                <input type="hidden" name="settlement_id" value="{{ st.id }}">
+                <div class="modal-body p-4">
+                    <div class="alert alert-subtle-info fs-10 mb-3">
+                        <strong>Company:</strong> {{ st.company_name }} &bull;
+                        <strong>Payable:</strong> ₹{{ st.effective_payable|floatformat:2 }} &bull;
+                        <strong>Window:</strong> {{ st.status_label }}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Settlement Status</label>
+                        <select name="settlement_status" class="form-select" required>
+                            <option value="pending" {% if st.settlement_status == 'pending' %}selected{% endif %}>Pending</option>
+                            <option value="on_hold" {% if st.settlement_status == 'on_hold' %}selected{% endif %}>On Hold</option>
+                            <option value="eligible" {% if st.settlement_status == 'eligible' %}selected{% endif %}>Eligible for Payout</option>
+                            <option value="processing" {% if st.settlement_status == 'processing' %}selected{% endif %}>Processing</option>
+                            <option value="completed" {% if st.settlement_status == 'completed' %}selected{% endif %}>Completed (Disbursed)</option>
+                            <option value="cancelled" {% if st.settlement_status == 'cancelled' %}selected{% endif %}>Cancelled</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Payout Mode</label>
+                        <select name="payout_mode" class="form-select">
+                            <option value="NEFT/IMPS" {% if st.payout_mode == 'NEFT/IMPS' %}selected{% endif %}>NEFT / IMPS</option>
+                            <option value="RTGS" {% if st.payout_mode == 'RTGS' %}selected{% endif %}>RTGS</option>
+                            <option value="UPI" {% if st.payout_mode == 'UPI' %}selected{% endif %}>UPI</option>
+                            <option value="Bank Transfer" {% if st.payout_mode == 'Bank Transfer' %}selected{% endif %}>Bank Transfer</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">UTR / Payout Reference</label>
+                        <input type="text" name="payout_reference" class="form-control" value="{{ st.payout_reference }}" placeholder="Enter bank UTR / reference number">
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label fw-semibold">Notes</label>
+                        <textarea name="notes" rows="2" class="form-control" placeholder="Optional settlement note..."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light border-top-0 py-3">
+                    <button type="button" class="btn btn-phoenix-secondary btn-sm px-4" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm px-4">Save Settlement</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endfor %}
+{% endblock %}

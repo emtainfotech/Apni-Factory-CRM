@@ -3,44 +3,69 @@
 
 {% block content %}
 <div class="mb-9">
-    <div class="row g-3 mb-4 align-items-center">
+    <div class="row g-3 mb-4 align-items-center justify-content-between">
         <div class="col">
             <h2 class="mb-0">FAQ Management</h2>
-            <p class="text-body-tertiary mb-0">View and manage frequently asked questions for application users</p>
+            <p class="text-body-tertiary mb-0">Search and manage frequently asked questions for application users.</p>
         </div>
         <div class="col-auto">
-            <span class="badge badge-phoenix badge-phoenix-secondary fs-8">App Knowledge Base</span>
+            <span class="badge badge-phoenix badge-phoenix-secondary fs-8">{{ faqs|length }} FAQs</span>
+        </div>
+    </div>
+
+    <div class="card shadow-sm border-0 mb-4">
+        <div class="card-body p-3">
+            <form method="GET" class="row g-2 align-items-end">
+                <div class="col-12 col-md-9">
+                    <input type="search" name="q" value="{{ query }}" class="form-control form-control-sm" placeholder="Search FAQ question or answer...">
+                </div>
+                <div class="col-12 col-md-3 d-flex gap-1">
+                    <button type="submit" class="btn btn-sm btn-primary flex-grow-1">Search</button>
+                    <a href="{% url 'app_faq_list' %}" class="btn btn-sm btn-phoenix-secondary">Reset</a>
+                </div>
+            </form>
         </div>
     </div>
 
     <div class="card shadow-sm border-0">
         <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-sm fs-9 mb-0">
+                <table class="table table-hover table-sm fs-9 mb-0">
                     <thead class="bg-body-tertiary">
                         <tr>
                             <th class="ps-4" style="width: 300px;">Question</th>
                             <th>Answer</th>
                             <th class="text-center">Status</th>
-                            <th class="text-end pe-4">Last Updated</th>
+                            <th>Last Updated (IST)</th>
+                            <th class="text-end pe-4">Action</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for faq in faqs %}
                         <tr class="align-middle">
                             <td class="ps-4 py-3 fw-bold text-primary">{{ faq.question }}</td>
-                            <td><p class="mb-0 text-body-highlight line-clamp-3">{{ faq.answer }}</p></td>
+                            <td><p class="mb-0 text-body-highlight">{{ faq.answer }}</p></td>
                             <td class="text-center">
-                                {% if faq.status == 1 %}
+                                {% if faq.is_active %}
                                 <span class="badge badge-phoenix badge-phoenix-success">Active</span>
                                 {% else %}
                                 <span class="badge badge-phoenix badge-phoenix-danger">Inactive</span>
                                 {% endif %}
                             </td>
-                            <td class="text-end pe-4 text-body-tertiary">{{ faq.updated_at|date:"d M Y" }}</td>
+                            <td class="fs-10 text-body-tertiary">{{ faq.updated_at_ist }}</td>
+                            <td class="text-end pe-4">
+                                <form method="POST" class="d-inline">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="toggle_status">
+                                    <input type="hidden" name="faq_id" value="{{ faq.id }}">
+                                    <button type="submit" class="btn btn-xs btn-phoenix-{% if faq.is_active %}warning{% else %}success{% endif %}">
+                                        {% if faq.is_active %}Deactivate{% else %}Activate{% endif %}
+                                    </button>
+                                </form>
+                            </td>
                         </tr>
                         {% empty %}
-                        <tr><td colspan="4" class="text-center py-5">No FAQs found.</td></tr>
+                        <tr><td colspan="5" class="text-center py-5 text-body-tertiary">No FAQs found.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>

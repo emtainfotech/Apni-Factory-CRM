@@ -1,76 +1,87 @@
 {% for cust in page_obj %}
 <tr class="align-middle">
-    <td class="ps-4 py-3">
+    <td class="ps-3">
+        <input type="checkbox" class="form-check-input buyer-checkbox" name="customer_ids" value="{{ cust.id }}" form="bulkAssignBuyerForm">
+    </td>
+    <td class="py-3">
         <div class="d-flex align-items-center">
-            <div class="avatar avatar-l me-3 rounded-circle bg-primary-subtle text-primary fw-bold text-center pt-1" style="width:32px; height:32px;">
+            <div class="avatar avatar-l me-3 rounded-circle bg-primary-subtle text-primary fw-bold text-center pt-1" style="width:34px; height:34px;">
                 {{ cust.name|slice:":1"|upper }}
             </div>
             <div>
                 <a class="fw-bold text-body-emphasis text-decoration-none d-block" href="{% url 'app_customer_detail' cust.id %}">
                     {{ cust.name }}
                 </a>
-                <small class="text-body-quaternary fs-10">DB ID: #{{ cust.id }}</small>
+                <div class="fs-10 text-body-quaternary">
+                    <span>Buyer #{{ cust.id }}</span>
+                    {% if cust.location_label %}
+                    &bull; <span class="text-body-secondary">{{ cust.location_label }}</span>
+                    {% endif %}
+                </div>
             </div>
         </div>
     </td>
-    <td>
-        <span class="text-body-highlight fw-medium fs-10">
-            <span class="fas fa-envelope text-body-tertiary me-1 fs-11"></span>{{ cust.email }}
-        </span>
-    </td>
-    <td>
-        <span class="text-body-highlight fw-medium fs-10">
+    <td class="fs-10">
+        <div><span class="fas fa-envelope text-body-tertiary me-1 fs-11"></span>{{ cust.email|default:"-" }}</div>
+        <div>
             <span class="fas fa-phone text-body-tertiary me-1 fs-11"></span>{{ cust.mobile|default:"-" }}
-        </span>
+            {% if cust.whatsappno and cust.whatsappno != '0' %}
+            &bull; <span class="fab fa-whatsapp text-success me-1"></span>{{ cust.whatsappno }}
+            {% endif %}
+        </div>
     </td>
-    <td>
-        <span class="text-body-highlight fw-medium fs-10">
-            <span class="fab fa-whatsapp text-success me-1 fs-11"></span>{{ cust.whatsappno|default:"-" }}
-        </span>
+    <td class="text-center fs-10">
+        {% if cust.orders_count > 0 %}
+        <span class="badge bg-primary-subtle text-primary fw-bold">{{ cust.orders_count }} Order{{ cust.orders_count|pluralize }}</span>
+        <div class="fw-bold text-success mt-1">₹{{ cust.total_spend|floatformat:2 }}</div>
+        {% else %}
+        <span class="text-body-quaternary">No Orders</span>
+        {% endif %}
     </td>
     <td>
         {% if cust.crm_assigned_to %}
             <div class="fs-10 text-body-highlight fw-medium">
-                <i class="fas fa-user-tie text-body-tertiary me-1"></i>{{ cust.crm_assigned_to.get_full_name|default:cust.crm_assigned_to.username }}
+                <i class="fas fa-user-tie text-primary me-1"></i>{{ cust.crm_assigned_to.get_display_name }}
             </div>
             {% if cust.crm_created_by %}
-                <div class="fs-11 text-body-quaternary mt-1">
-                    Reg: {{ cust.crm_created_by.get_full_name|default:cust.crm_created_by.username }}
-                </div>
+            <div class="fs-11 text-body-quaternary">Reg: {{ cust.crm_created_by.get_display_name }}</div>
             {% endif %}
         {% else %}
             <span class="badge badge-phoenix badge-phoenix-warning fs-11">Unassigned</span>
         {% endif %}
     </td>
-    <td>
-        <span class="text-body-highlight fw-medium fs-10">
-            {{ cust.gstorpan|default:"-" }}
-        </span>
-    </td>
-    <td>
-        {% if cust.gstorpan %}
-            {% if cust.gst_verified %}
-            <span class="badge badge-phoenix badge-phoenix-success fs-11"><i class="fas fa-check-circle me-1"></i>GST Verified</span>
-            {% else %}
-            <span class="badge badge-phoenix badge-phoenix-secondary fs-11"><i class="fas fa-times-circle me-1"></i>Not Verified</span>
-            {% endif %}
+    <td class="fs-10">
+        <div class="fw-bold">{{ cust.gstorpan|default:"-" }}</div>
+        {% if cust.gst_legal_name %}
+        <div class="text-body-secondary fs-11">{{ cust.gst_legal_name|truncatechars:28 }}</div>
+        {% endif %}
+        {% if cust.gst_verified %}
+        <span class="badge badge-phoenix badge-phoenix-success fs-11 mt-1"><i class="fas fa-check-circle me-1"></i>Verified</span>
+        {% elif cust.gstorpan %}
+        <span class="badge badge-phoenix badge-phoenix-danger fs-11 mt-1"><i class="fas fa-times-circle me-1"></i>Unverified</span>
         {% else %}
-            <span class="text-body-quaternary fs-10">-</span>
+        <span class="badge badge-phoenix badge-phoenix-warning fs-11 mt-1">Missing (Order Blocked)</span>
         {% endif %}
     </td>
     <td class="fs-10 text-body-tertiary">
-        <div>{{ cust.created_at|date:"d M Y" }}</div>
-        <div class="fs-11 text-body-quaternary">{{ cust.created_at|date:"H:i" }} IST</div>
+        <div>{{ cust.created_at_ist }}</div>
     </td>
     <td class="text-end pe-4">
-        <a href="{% url 'app_customer_detail' cust.id %}" class="btn btn-sm btn-phoenix-primary">
-            <i class="fas fa-eye me-1 fs-10"></i>Details
-        </a>
+        <div class="d-inline-flex gap-1">
+            <a href="{% url 'app_customer_detail' cust.id %}" class="btn btn-xs btn-phoenix-primary">
+                <i class="fas fa-eye me-1"></i>Details
+            </a>
+            {% if cust.crm_customer_id %}
+            <a href="{% url 'customer_detail' cust.crm_customer_id %}" class="btn btn-xs btn-phoenix-secondary" title="Open Linked CRM Customer">
+                <i class="fas fa-address-card"></i>
+            </a>
+            {% endif %}
+        </div>
     </td>
 </tr>
 {% empty %}
 <tr>
-    <td colspan="7" class="text-center py-5 text-body-tertiary">
+    <td colspan="8" class="text-center py-5 text-body-tertiary">
         <span class="fas fa-user-slash fa-3x mb-3 text-body-quaternary d-block"></span>
         <p class="mb-0 fs-9">No app buyers found matching criteria.</p>
     </td>

@@ -3369,78 +3369,186 @@ def app_user_list(request):
 @user_passes_test(is_admin)
 def app_customer_list(request):
     """
-    Lists customers (App Buyers) from the App database.
+    Lists customers (App Buyers) from the App database with search/filters, GST verification meta,
+    order volume metrics, and CRM employee assignment.
     """
+    from django.db import connections
     from hostinger_data.models import Customers as HostingerCustomer
-    from .models import VerifiedGST
-    
-    customers_qs = HostingerCustomer.objects.all().order_by('-created_at')
-    
-    # Search logic
+    from .models import Customer, VerifiedGST
+    from .services.company_service import get_assignable_crm_employees
+    from .services.buyer_gst_service import fetch_hostinger_buyer_gst_map, is_valid_gstin
+    from .services.order_detail_service import format_ist_str
+    from .services.product_detail_service import _to_float, _to_int
+    from .services.settlement_window_service import _fetch_all_safe
+
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action in ('assign_buyer', 'bulk_assign_buyers'):
+            target_ids = (
+                [request.POST.get('customer_id')]
+                if action == 'assign_buyer'
+                else request.POST.getlist('customer_ids')
+            )
+            emp_id = request.POST.get('assigned_to') or request.POST.get('bulk_assigned_to')
+            emp = User.objects.filter(pk=int(emp_id), is_active=True).first() if (emp_id and str(emp_id).isdigit()) else None
+
+            updated = 0
+            for raw_cid in target_ids:
+                if not raw_cid or not str(raw_cid).isdigit():
+                    continue
+                h_c = HostingerCustomer.objects.filter(pk=int(raw_cid)).first()
+                if not h_c:
+                    continue
+                digits = ''.join(ch for ch in str(h_c.mobile or h_c.whatsappno or '') if ch.isdigit())
+                tail = digits[-10:] if len(digits) >= 10 else digits
+                variants = {v for v in [str(h_c.mobile or '').strip(), str(h_c.whatsappno or '').strip(), tail, f"91{tail}" if tail else "", f"+91{tail}" if tail else ""] if v}
+
+                crm_cust = Customer.objects.filter(phone__in=variants).first() if variants else None
+                if not crm_cust and h_c.email:
+                    crm_cust = Customer.objects.filter(email__iexact=h_c.email.strip()).first()
+                if not crm_cust and (tail or h_c.email):
+                    name_parts = str(h_c.name or 'Buyer').strip().split(' ', 1)
+                    crm_cust = Customer.objects.create(
+                        first_name=name_parts[0][:100],
+                        last_name=(name_parts[1][:100] if len(name_parts) > 1 else ''),
+                        phone=tail or f"BUYER-{h_c.id}",
+                        whatsapp_number=str(h_c.whatsappno or tail or ''),
+                        email=h_c.email or '',
+                        customer_type='buyer',
+                        gst_number=(h_c.gstorpan or '').strip().upper() or None,
+                    )
+                if crm_cust:
+                    crm_cust.assigned_to = emp
+                    if crm_cust.customer_type != 'buyer':
+                        crm_cust.customer_type = 'buyer'
+                    crm_cust.save()
+                    updated += 1
+
+            messages.success(request, f"Updated CRM employee assignment for {updated} buyer(s).")
+            return redirect(request.POST.get('next') or request.get_full_path())
+
     query = request.GET.get('q', '').strip()
+    gst_filter = request.GET.get('gst_status', '').strip().lower()
+    assigned_filter = request.GET.get('assigned_to', '').strip()
+    orders_filter = request.GET.get('orders_filter', '').strip().lower()
+
+    customers_qs = HostingerCustomer.objects.all().order_by('-created_at')
     if query:
         customers_qs = customers_qs.filter(
-            Q(name__icontains=query) | 
+            Q(name__icontains=query) |
             Q(email__icontains=query) |
-            Q(mobile__icontains=query)
+            Q(mobile__icontains=query) |
+            Q(whatsappno__icontains=query) |
+            Q(gstorpan__icontains=query)
         )
 
-    paginator = Paginator(customers_qs, 15)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
+    all_buyers = list(customers_qs)
+    all_ids = [c.id for c in all_buyers]
 
-    # Pre-fetch CRM mapping data to get Employee assignment via phone
-    from .models import Customer
-    phones_to_check = []
-    for cust in page_obj:
-        for p in [cust.mobile, cust.whatsappno]:
-            if p:
-                phones_to_check.append(p)
-                if p.startswith('91') and len(p) == 12:
-                    phones_to_check.append(p[2:])
-                else:
-                    phones_to_check.append('91' + p)
-    
-    crm_customers = Customer.objects.select_related('assigned_to', 'created_by').filter(phone__in=phones_to_check)
-    crm_mapping = {c.phone: c for c in crm_customers if c.phone}
+    conn = connections['hostinger_db']
+    order_stats_map = {}
+    city_map = {}
+    if all_ids:
+        for r in _fetch_all_safe(conn, "SELECT customer_id, COUNT(*) AS total_orders, COALESCE(SUM(grandtotal), 0) AS total_spend FROM orders WHERE customer_id IS NOT NULL GROUP BY customer_id"):
+            cid = _to_int(r.get('customer_id'), 0)
+            if cid:
+                order_stats_map[cid] = {
+                    'orders_count': _to_int(r.get('total_orders'), 0),
+                    'total_spend': _to_float(r.get('total_spend'), 0.0),
+                }
+        for r in _fetch_all_safe(conn, "SELECT customer_id, city, state FROM customer_addresses ORDER BY id DESC"):
+            cid = _to_int(r.get('customer_id'), 0)
+            if cid and cid not in city_map:
+                city_map[cid] = f"{r.get('city') or ''}, {r.get('state') or ''}".strip(', ')
 
-    from core.services.buyer_gst_service import fetch_hostinger_buyer_gst_map, is_valid_gstin
-    buyer_gst_map = _safe_hostinger_query(
-        lambda: fetch_hostinger_buyer_gst_map([c.id for c in page_obj]),
-        {},
-    ) or {}
+    buyer_gst_map = _safe_hostinger_query(lambda: fetch_hostinger_buyer_gst_map(all_ids), {}) or {}
+    verified_gst_set = set(VerifiedGST.objects.values_list('gst_number', flat=True))
 
-    # Compute GST verification status for the current page (hostinger_db.customers + CRM VerifiedGST)
-    for cust in page_obj:
+    crm_customers = Customer.objects.select_related('assigned_to', 'created_by').filter(phone__isnull=False)
+    crm_by_phone = {}
+    for crm_c in crm_customers:
+        raw_p = str(crm_c.phone or '').strip()
+        if raw_p:
+            crm_by_phone[raw_p] = crm_c
+            digits = ''.join(ch for ch in raw_p if ch.isdigit())
+            if len(digits) >= 10:
+                crm_by_phone[digits[-10:]] = crm_c
+
+    enriched_buyers = []
+    verified_count = 0
+    unverified_count = 0
+    assigned_count = 0
+    with_orders_count = 0
+
+    for cust in all_buyers:
         h_gst_meta = buyer_gst_map.get(cust.id) or {}
         cleaned_gst = cust.gstorpan.strip().upper() if cust.gstorpan else ''
-        if cleaned_gst and is_valid_gstin(cleaned_gst):
-            cust.gst_verified = bool(
-                h_gst_meta.get('gst_verified')
-                or VerifiedGST.objects.filter(gst_number=cleaned_gst).exists()
+        is_verified = bool(
+            cleaned_gst and is_valid_gstin(cleaned_gst) and (
+                h_gst_meta.get('gst_verified') or (cleaned_gst in verified_gst_set)
             )
-        else:
-            cust.gst_verified = False
-        cust.gst_legal_name = h_gst_meta.get('gst_legal_name', '')
-            
-        # Map CRM employee data via phone
+        )
         crm_cust = None
         for p in [cust.mobile, cust.whatsappno]:
             if p:
-                crm_cust = crm_mapping.get(p)
-                if not crm_cust and p.startswith('91') and len(p) == 12:
-                    crm_cust = crm_mapping.get(p[2:])
-                if not crm_cust and len(p) == 10:
-                    crm_cust = crm_mapping.get('91' + p)
-            if crm_cust:
-                break
-                
+                p_clean = str(p).strip()
+                digits = ''.join(ch for ch in p_clean if ch.isdigit())
+                crm_cust = crm_by_phone.get(p_clean) or (crm_by_phone.get(digits[-10:]) if len(digits) >= 10 else None)
+                if crm_cust:
+                    break
+
+        ostats = order_stats_map.get(cust.id) or {'orders_count': 0, 'total_spend': 0.0}
+
+        if is_verified:
+            verified_count += 1
+        else:
+            unverified_count += 1
+        if crm_cust and crm_cust.assigned_to_id:
+            assigned_count += 1
+        if ostats['orders_count'] > 0:
+            with_orders_count += 1
+
+        cust.gst_verified = is_verified
+        cust.gst_legal_name = h_gst_meta.get('gst_legal_name', '')
+        cust.gst_status = h_gst_meta.get('gst_status', '')
         cust.crm_assigned_to = crm_cust.assigned_to if crm_cust else None
         cust.crm_created_by = crm_cust.created_by if crm_cust else None
+        cust.crm_customer_id = crm_cust.id if crm_cust else None
+        cust.orders_count = ostats['orders_count']
+        cust.total_spend = ostats['total_spend']
+        cust.location_label = city_map.get(cust.id, '')
+        cust.created_at_ist = format_ist_str(cust.created_at) if cust.created_at else '-'
+
+        if gst_filter == 'verified' and not is_verified:
+            continue
+        if gst_filter == 'unverified' and is_verified:
+            continue
+        if assigned_filter == 'unassigned' and (crm_cust and crm_cust.assigned_to_id):
+            continue
+        if assigned_filter.isdigit() and (not crm_cust or crm_cust.assigned_to_id != int(assigned_filter)):
+            continue
+        if orders_filter == 'with_orders' and ostats['orders_count'] <= 0:
+            continue
+        if orders_filter == 'no_orders' and ostats['orders_count'] > 0:
+            continue
+
+        enriched_buyers.append(cust)
+
+    paginator = Paginator(enriched_buyers, 20)
+    page_obj = paginator.get_page(request.GET.get('page'))
 
     context = {
         'page_obj': page_obj,
         'query': query,
+        'selected_gst': gst_filter,
+        'selected_assigned_to': assigned_filter,
+        'selected_orders_filter': orders_filter,
+        'crm_employees': get_assignable_crm_employees(),
+        'total_buyers': len(all_buyers),
+        'verified_count': verified_count,
+        'unverified_count': unverified_count,
+        'assigned_count': assigned_count,
+        'with_orders_count': with_orders_count,
     }
 
     if request.headers.get('HX-Request') == 'true' and request.headers.get('HX-Target') in ('app-customer-table-wrapper', 'hostinger-customer-table-wrapper'):
@@ -3453,17 +3561,35 @@ def app_customer_list(request):
 @user_passes_test(is_admin)
 def app_customer_detail(request, customer_id):
     """
-    Detailed view of an App Buyer (Customer), verified GST details, and related data.
+    Detailed view of an App Buyer (Customer), complete verified GST tax profile,
+    shipping + GST addresses, enriched order history, support tickets, and CRM employee assignment.
     """
-    from hostinger_data.models import Customers as HostingerCustomer, CustomerAddresses, Orders
+    from django.db import connections
+    from hostinger_data.models import Customers as HostingerCustomer, CustomerAddresses, Orders, Tickets as AppTickets
     from core.models import VerifiedGST
     from core.services.buyer_gst_service import (
         fetch_hostinger_buyer_gst_row,
         is_valid_gstin,
         verify_and_sync_buyer_gst,
     )
+    from core.services.company_service import (
+        _get_table_columns,
+        get_assignable_crm_employees,
+        parse_gst_address_items,
+    )
+    from core.services.order_detail_service import format_ist_str
+    from core.services.product_detail_service import _to_float
 
     cust = get_object_or_404(HostingerCustomer, pk=customer_id)
+
+    def _find_or_create_crm_buyer():
+        digits = ''.join(ch for ch in str(cust.mobile or cust.whatsappno or '') if ch.isdigit())
+        tail = digits[-10:] if len(digits) >= 10 else digits
+        variants = {v for v in [str(cust.mobile or '').strip(), str(cust.whatsappno or '').strip(), tail, f"91{tail}" if tail else "", f"+91{tail}" if tail else ""] if v}
+        c_obj = Customer.objects.select_related('assigned_to').filter(phone__in=variants).first() if variants else None
+        if not c_obj and cust.email:
+            c_obj = Customer.objects.select_related('assigned_to').filter(email__iexact=cust.email.strip()).first()
+        return c_obj
 
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -3476,7 +3602,33 @@ def app_customer_detail(request, customer_id):
                 messages.error(request, msg)
             return redirect('app_customer_detail', customer_id=customer_id)
 
-        if action == 'edit_basic':
+        elif action == 'assign_buyer':
+            emp_id = request.POST.get('assigned_to')
+            emp = User.objects.filter(pk=int(emp_id), is_active=True).first() if (emp_id and str(emp_id).isdigit()) else None
+            crm_c = _find_or_create_crm_buyer()
+            if not crm_c:
+                digits = ''.join(ch for ch in str(cust.mobile or cust.whatsappno or '') if ch.isdigit())
+                tail = digits[-10:] if len(digits) >= 10 else digits
+                parts = str(cust.name or 'Buyer').strip().split(' ', 1)
+                crm_c = Customer.objects.create(
+                    first_name=parts[0][:100],
+                    last_name=(parts[1][:100] if len(parts) > 1 else ''),
+                    phone=tail or f"BUYER-{cust.id}",
+                    whatsapp_number=str(cust.whatsappno or tail or ''),
+                    email=cust.email or '',
+                    customer_type='buyer',
+                    gst_number=(cust.gstorpan or '').strip().upper() or None,
+                )
+            crm_c.assigned_to = emp
+            crm_c.customer_type = 'buyer'
+            crm_c.save()
+            messages.success(
+                request,
+                f"Buyer assigned to {emp.get_display_name()}." if emp else "Buyer assignment cleared."
+            )
+            return redirect('app_customer_detail', customer_id=customer_id)
+
+        elif action == 'edit_basic':
             new_gst = (request.POST.get('gstorpan') or '').strip().upper()
             old_gst = (cust.gstorpan or '').strip().upper()
             cust.name = request.POST.get('name')
@@ -3485,17 +3637,35 @@ def app_customer_detail(request, customer_id):
             cust.whatsappno = request.POST.get('whatsappno')
             cust.gstorpan = new_gst
             cust.save()
-            # Reset gst_verified flag in shared MySQL if admin manually changed GST without live verify
             if new_gst != old_gst:
                 try:
-                    from django.db import connections
-                    with connections['hostinger_db'].cursor() as cur:
-                        cur.execute("SHOW COLUMNS FROM customers LIKE 'gst_verified'")
-                        if cur.fetchone():
+                    conn = connections['hostinger_db']
+                    cols = _get_table_columns(conn, 'customers')
+                    if 'gst_verified' in cols:
+                        with conn.cursor() as cur:
                             cur.execute("UPDATE customers SET gst_verified = 0, gst_verified_at = NULL WHERE id = %s", [customer_id])
                 except Exception:
                     pass
             messages.success(request, "Buyer basic info updated successfully.")
+            return redirect('app_customer_detail', customer_id=customer_id)
+
+        elif action == 'add_address':
+            now_dt = timezone.now()
+            CustomerAddresses.objects.create(
+                customer_id=customer_id,
+                name=request.POST.get('name') or cust.name,
+                phoneno=request.POST.get('phoneno') or cust.mobile or '',
+                landmark1=request.POST.get('landmark1') or '',
+                landmark2=request.POST.get('landmark2') or '',
+                city=request.POST.get('city') or '',
+                state=request.POST.get('state') or '',
+                pincode=request.POST.get('pincode') or '',
+                country=request.POST.get('country') or 'India',
+                type=request.POST.get('type') or 'Work',
+                created_at=now_dt,
+                updated_at=now_dt,
+            )
+            messages.success(request, "Shipping address added.")
             return redirect('app_customer_detail', customer_id=customer_id)
 
         elif action == 'edit_address':
@@ -3514,8 +3684,27 @@ def app_customer_detail(request, customer_id):
             messages.success(request, "Shipping address updated successfully.")
             return redirect('app_customer_detail', customer_id=customer_id)
 
-    addresses = CustomerAddresses.objects.filter(customer_id=customer_id)
-    orders = Orders.objects.filter(customer_id=customer_id).order_by('-created_at')
+    addresses = list(CustomerAddresses.objects.filter(customer_id=customer_id).order_by('-id'))
+    orders_raw = list(Orders.objects.filter(customer_id=customer_id).order_by('-created_at'))
+    paid_orders_count = 0
+    total_spend = 0.0
+    orders = []
+    for o in orders_raw:
+        pay_st = str(getattr(o, 'payment_status', '') or '').strip()
+        is_p = pay_st.lower() in ('paid', 'success', 'completed')
+        gt = _to_float(o.grandtotal, 0.0)
+        if is_p:
+            paid_orders_count += 1
+            total_spend += gt
+        orders.append({
+            'id': o.id,
+            'orderno': o.orderno,
+            'grandtotal': gt,
+            'netamount': _to_float(getattr(o, 'netamount', 0), 0.0),
+            'payment_status': pay_st or 'Pending',
+            'is_paid': is_p,
+            'created_at_ist': format_ist_str(o.created_at) if o.created_at else '-',
+        })
 
     h_buyer_row = _safe_hostinger_query(lambda: fetch_hostinger_buyer_gst_row(customer_id), None)
     cleaned_gst = (cust.gstorpan or '').strip().upper()
@@ -3526,19 +3715,25 @@ def app_customer_detail(request, customer_id):
             or VerifiedGST.objects.filter(gst_number=cleaned_gst).exists()
         )
 
-    # Attempt to find CRM Customer for WhatsApp Chat
-    crm_customer = None
-    phones_to_check = [p for p in [cust.whatsappno, cust.mobile] if p]
-    if phones_to_check:
-        crm_customer = Customer.objects.filter(phone__in=phones_to_check).first()
+    gst_address_items = parse_gst_address_items(getattr(h_buyer_row, 'gst_address_details', None)) if h_buyer_row else []
+    buyer_tickets = _safe_hostinger_query(lambda: list(AppTickets.objects.filter(user_id=customer_id).order_by('-created_at')), [])
+    crm_customer = _find_or_create_crm_buyer()
 
     context = {
         'cust': cust,
         'h_buyer_row': h_buyer_row,
         'is_gst_verified': is_gst_verified,
+        'gst_address_items': gst_address_items,
+        'gst_verified_at_ist': format_ist_str(getattr(h_buyer_row, 'gst_verified_at', None)) if (h_buyer_row and getattr(h_buyer_row, 'gst_verified_at', None)) else '-',
+        'registered_at_ist': format_ist_str(cust.created_at) if cust.created_at else '-',
         'addresses': addresses,
         'orders': orders,
+        'orders_count': len(orders),
+        'paid_orders_count': paid_orders_count,
+        'total_spend': total_spend,
+        'buyer_tickets': buyer_tickets,
         'crm_customer': crm_customer,
+        'crm_employees': get_assignable_crm_employees(),
     }
 
     return render(request, 'core/app_customer_detail.html', context)
@@ -3720,6 +3915,12 @@ def app_user_detail(request, user_id):
     welcome_email_data = build_welcome_email_content(seller_details)
     whatsapp_web_url = generate_whatsapp_web_url(seller_details['phone'], welcome_wa_message)
 
+    from .services.settlement_window_service import fetch_settlements_with_21d_window
+    payout_settlements, payout_summary = _safe_hostinger_query(
+        lambda: fetch_settlements_with_21d_window(seller_user_id=user_id),
+        ([], {}),
+    ) or ([], {})
+
     context = {
         'h_user': h_user,
         'companies': companies,
@@ -3727,6 +3928,8 @@ def app_user_detail(request, user_id):
         'parent_staff_companies': parent_staff_companies,
         'main_categories': fetch_main_categories_list(),
         'crm_employees': get_assignable_crm_employees(),
+        'payout_settlements': payout_settlements,
+        'payout_summary': payout_summary,
         'brands': _safe_hostinger_query(lambda: list(Brands.objects.filter(user_id=user_id)), []),
         'products': _safe_hostinger_query(lambda: list(Products.objects.filter(user_id=user_id)), []),
         'orders': _safe_hostinger_query(lambda: list(Orders.objects.filter(user_id=user_id)), []),
@@ -3754,58 +3957,212 @@ def app_user_detail(request, user_id):
 @login_required
 @user_passes_test(is_admin)
 def banner_list(request):
-    """View to show all banners with pagination and categories."""
-    banners_qs = Advertisements.objects.all().order_by('sequence')
-    
-    # Pagination
-    paginator = Paginator(banners_qs, 10)
-    page_number = request.GET.get('page')
-    banners = paginator.get_page(page_number)
-    
-    # Prefix for images/files
-    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
-    
-    for banner in banners:
-        banner.image_url = f"{IMAGE_PREFIX}{banner.file}" if banner.file else None
-        # Map category name
-        try:
-            cat_id = int(banner.content)
-            banner.category_name = Categories.objects.filter(id=cat_id).values_list('name', flat=True).first()
-        except (ValueError, TypeError):
-            banner.category_name = None
-        
-    context = {
+    """View to manage promotional banners with status normalization, search/filters, schedule indicators, and toggles."""
+    from django.db import connections
+    from datetime import date as dt_date
+    from .services.company_service import is_company_active, resolve_company_media_url
+    from .services.product_detail_service import _to_int
+    from .services.settlement_window_service import _fetch_all_safe
+
+    conn = connections['hostinger_db']
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        bid = request.POST.get('banner_id')
+        if action == 'toggle_status' and bid:
+            row = _fetch_all_safe(conn, "SELECT id, status FROM advertisements WHERE id = %s LIMIT 1", [int(bid)])
+            if row:
+                cur_active = is_company_active(row[0].get('status'))
+                new_val = 0 if cur_active else 1
+                with conn.cursor() as c:
+                    c.execute("UPDATE advertisements SET status = %s WHERE id = %s", [new_val, int(bid)])
+                cache.clear()
+                messages.success(request, f"Banner #{bid} {'deactivated' if cur_active else 'activated'}.")
+            return redirect(request.get_full_path())
+        elif action == 'delete_banner' and bid:
+            with conn.cursor() as c:
+                c.execute("DELETE FROM advertisements WHERE id = %s", [int(bid)])
+            cache.clear()
+            messages.success(request, f"Banner #{bid} deleted.")
+            return redirect('banner_list')
+
+    raw_banners = _fetch_all_safe(conn, "SELECT * FROM advertisements ORDER BY sequence ASC, id DESC")
+    cat_map = {c.id: c.name for c in _safe_hostinger_query(lambda: list(Categories.objects.all()), [])}
+    main_cat_map = {m.id: m.name for m in _safe_hostinger_query(lambda: list(MainCategories.objects.all()), [])}
+    comp_map = {c.id: c.name for c in _safe_hostinger_query(lambda: list(AppCompanies.objects.all()), [])}
+    user_map = {u.id: u.name for u in _safe_hostinger_query(lambda: list(HostingerUser.objects.all()), [])}
+
+    query = request.GET.get('q', '').strip().lower()
+    status_filter = request.GET.get('status', '').strip()
+    screen_filter = request.GET.get('screen', '').strip().lower()
+    today_ist = timezone.localdate()
+
+    all_screens = set()
+    active_count = 0
+    inactive_count = 0
+    live_schedule_count = 0
+    filtered = []
+
+    for r in raw_banners:
+        is_active = is_company_active(r.get('status'))
+        screen = str(r.get('screen') or 'home').strip()
+        all_screens.add(screen)
+        content_raw = str(r.get('content') or '').strip()
+        cat_name = None
+        if content_raw.isdigit():
+            cid = int(content_raw)
+            cat_name = cat_map.get(cid) or main_cat_map.get(cid) or comp_map.get(cid)
+        elif content_raw:
+            cat_name = content_raw
+
+        sdate = r.get('startdate')
+        edate = r.get('enddate')
+        if hasattr(sdate, 'date'):
+            sdate = sdate.date()
+        elif isinstance(sdate, str) and len(sdate) >= 10:
+            try:
+                from datetime import datetime as _dt
+                sdate = _dt.strptime(sdate[:10], '%Y-%m-%d').date()
+            except ValueError:
+                sdate = None
+        if hasattr(edate, 'date'):
+            edate = edate.date()
+        elif isinstance(edate, str) and len(edate) >= 10:
+            try:
+                from datetime import datetime as _dt
+                edate = _dt.strptime(edate[:10], '%Y-%m-%d').date()
+            except ValueError:
+                edate = None
+
+        schedule_state = 'Scheduled'
+        if edate and isinstance(edate, dt_date) and edate < today_ist:
+            schedule_state = 'Expired'
+        elif sdate and isinstance(sdate, dt_date) and sdate > today_ist:
+            schedule_state = 'Upcoming'
+        elif is_active:
+            schedule_state = 'Live'
+            live_schedule_count += 1
+
+        if is_active:
+            active_count += 1
+        else:
+            inactive_count += 1
+
+        uid = _to_int(r.get('user_id'), 0)
+        owner_name = user_map.get(uid) or ('Admin' if uid == 1 else f'User #{uid}')
+        item = {
+            'id': _to_int(r.get('id'), 0),
+            'name': r.get('name') or f"Banner #{r.get('id')}",
+            'image_url': resolve_company_media_url(r.get('file')),
+            'screen': screen,
+            'content': content_raw,
+            'category_name': cat_name,
+            'sequence': _to_int(r.get('sequence'), 0),
+            'startdate': sdate,
+            'enddate': edate,
+            'is_active': is_active,
+            'schedule_state': schedule_state,
+            'adminmsg': r.get('adminmsg') or '',
+            'user_id': uid,
+            'owner_name': owner_name,
+        }
+
+        if query:
+            hay = f"{item['name']} {item['screen']} {item['category_name'] or ''} {item['owner_name']} {item['adminmsg']}".lower()
+            if query not in hay:
+                continue
+        if status_filter == '1' and not is_active:
+            continue
+        if status_filter == '0' and is_active:
+            continue
+        if screen_filter and screen.lower() != screen_filter:
+            continue
+        filtered.append(item)
+
+    paginator = Paginator(filtered, 15)
+    banners = paginator.get_page(request.GET.get('page'))
+
+    return render(request, 'core/banner_list.html', {
         'banners': banners,
-    }
-    return render(request, 'core/banner_list.html', context)
+        'total_banners': len(raw_banners),
+        'active_count': active_count,
+        'inactive_count': inactive_count,
+        'live_schedule_count': live_schedule_count,
+        'screens': sorted(s for s in all_screens if s),
+        'query': request.GET.get('q', '').strip(),
+        'selected_status': status_filter,
+        'selected_screen': request.GET.get('screen', '').strip(),
+    })
 
 
 @login_required
 @user_passes_test(is_admin)
 def slider_list(request):
-    """View to show all sliders with pagination."""
-    sliders_qs = Sliders.objects.all().order_by('-created_at')
-    
-    # Pagination
-    paginator = Paginator(sliders_qs, 10)
-    page_number = request.GET.get('page')
-    sliders = paginator.get_page(page_number)
-    
-    # Prefix for images
-    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
-    
-    for slider in sliders:
-        slider.image_url = f"{IMAGE_PREFIX}{slider.image}" if slider.image else None
-        # Map category name
-        if slider.company_id:
-            slider.category_name = Categories.objects.filter(id=slider.company_id).values_list('name', flat=True).first()
-        else:
-            slider.category_name = None
-        
-    context = {
+    """View to show and manage all app sliders with normalized active status, filters, and quick toggles."""
+    from django.db import connections
+    from .services.company_service import is_company_active, resolve_company_media_url
+    from .services.product_detail_service import _to_int
+    from .services.settlement_window_service import _fetch_all_safe
+
+    conn = connections['hostinger_db']
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        sid = request.POST.get('slider_id')
+        if action == 'toggle_status' and sid:
+            row = _fetch_all_safe(conn, "SELECT id, status FROM sliders WHERE id = %s LIMIT 1", [int(sid)])
+            if row:
+                cur_active = is_company_active(row[0].get('status'))
+                new_val = 0 if cur_active else 1
+                with conn.cursor() as c:
+                    c.execute("UPDATE sliders SET status = %s WHERE id = %s", [new_val, int(sid)])
+                cache.clear()
+                messages.success(request, f"Slider #{sid} {'deactivated' if cur_active else 'activated'}.")
+            return redirect(request.get_full_path())
+
+    raw_sliders = _fetch_all_safe(conn, "SELECT * FROM sliders ORDER BY id DESC")
+    cat_map = {c.id: c.name for c in _safe_hostinger_query(lambda: list(Categories.objects.all()), [])}
+    comp_map = {c.id: c.name for c in _safe_hostinger_query(lambda: list(AppCompanies.objects.all()), [])}
+
+    query = request.GET.get('q', '').strip().lower()
+    status_filter = request.GET.get('status', '').strip()
+
+    filtered = []
+    active_count = 0
+    for r in raw_sliders:
+        is_active = is_company_active(r.get('status'))
+        if is_active:
+            active_count += 1
+        cid = _to_int(r.get('company_id'), 0)
+        linked_label = comp_map.get(cid) or cat_map.get(cid) or ''
+        item = {
+            'id': _to_int(r.get('id'), 0),
+            'title': r.get('title') or f"Slider #{r.get('id')}",
+            'image_url': resolve_company_media_url(r.get('image')),
+            'screen': r.get('screen') or 'home',
+            'company_id': cid,
+            'category_name': linked_label,
+            'is_active': is_active,
+            'startdate': r.get('startdate'),
+            'enddate': r.get('enddate'),
+            'created_at': r.get('created_at'),
+        }
+        if query and query not in f"{item['title']} {item['screen']} {linked_label}".lower():
+            continue
+        if status_filter == '1' and not is_active:
+            continue
+        if status_filter == '0' and is_active:
+            continue
+        filtered.append(item)
+
+    paginator = Paginator(filtered, 12)
+    sliders = paginator.get_page(request.GET.get('page'))
+
+    return render(request, 'core/slider_list.html', {
         'sliders': sliders,
-    }
-    return render(request, 'core/slider_list.html', context)
+        'total_sliders': len(raw_sliders),
+        'active_count': active_count,
+        'query': request.GET.get('q', '').strip(),
+        'selected_status': status_filter,
+    })
 
 
 @login_required
@@ -3876,19 +4233,47 @@ def edit_slider(request, slider_id):
 @login_required
 @user_passes_test(is_admin)
 def app_category_list(request):
-    """View to show all application main categories."""
-    main_categories = MainCategories.objects.all().order_by('sequence')
-    
-    # Prefix for images
-    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
-    
-    for item in main_categories:
-        item.image_url = f"{IMAGE_PREFIX}{item.image}" if item.image else None
+    """View to show all application main categories with normalized active state, category & product counts."""
+    from django.db import connections
+    from .services.company_service import is_company_active, resolve_company_media_url
+    from .services.product_detail_service import _to_int
+    from .services.settlement_window_service import _fetch_all_safe
 
-    context = {
-        'main_categories': main_categories,
+    conn = connections['hostinger_db']
+    query = request.GET.get('q', '').strip().lower()
+    raw_cats = _fetch_all_safe(conn, "SELECT * FROM main_categories ORDER BY sequence ASC, id ASC")
+    cat_counts = {
+        _to_int(r.get('maincategory_id'), 0): _to_int(r.get('cnt'), 0)
+        for r in _fetch_all_safe(conn, "SELECT maincategory_id, COUNT(*) AS cnt FROM categories GROUP BY maincategory_id")
     }
-    return render(request, 'core/app_category_list.html', context)
+    prod_counts = {
+        _to_int(r.get('maincategory_id'), 0): _to_int(r.get('cnt'), 0)
+        for r in _fetch_all_safe(conn, "SELECT maincategory_id, COUNT(*) AS cnt FROM products GROUP BY maincategory_id")
+    }
+
+    main_categories = []
+    for r in raw_cats:
+        mid = _to_int(r.get('id'), 0)
+        name = r.get('name') or f"Category #{mid}"
+        title = r.get('title') or ''
+        if query and query not in f"{name} {title}".lower():
+            continue
+        main_categories.append({
+            'id': mid,
+            'name': name,
+            'title': title,
+            'sequence': _to_int(r.get('sequence'), 0),
+            'is_active': is_company_active(r.get('status')),
+            'image_url': resolve_company_media_url(r.get('image')),
+            'categories_count': cat_counts.get(mid, 0),
+            'products_count': prod_counts.get(mid, 0),
+            'created_at': r.get('created_at'),
+        })
+
+    return render(request, 'core/app_category_list.html', {
+        'main_categories': main_categories,
+        'query': request.GET.get('q', '').strip(),
+    })
 
 
 @login_required
@@ -3938,20 +4323,93 @@ def app_subcategory_list(request, category_id):
 @login_required
 @user_passes_test(is_admin)
 def app_brand_list(request):
-    """View to show all application brands."""
-    brands = AppBrands.objects.all().order_by('name')
-    
-    # Prefix for images
-    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
-    
-    for brand in brands:
-        brand.image_url = f"{IMAGE_PREFIX}{brand.image}" if brand.image else None
-        brand.company_name = AppCompanies.objects.filter(id=brand.company_id).values_list('name', flat=True).first()
-        
-    context = {
-        'brands': brands,
+    """View to show and manage all application brands with TM status, company links, product counts, and toggles."""
+    from django.db import connections
+    from .services.company_service import is_company_active, resolve_company_media_url
+    from .services.order_detail_service import format_ist_str
+    from .services.product_detail_service import _to_int, normalize_brand_tm_status
+    from .services.settlement_window_service import _fetch_all_safe
+
+    conn = connections['hostinger_db']
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        bid = request.POST.get('brand_id')
+        if action == 'toggle_status' and bid:
+            row = _fetch_all_safe(conn, "SELECT id, status FROM brands WHERE id = %s LIMIT 1", [int(bid)])
+            if row:
+                cur_active = is_company_active(row[0].get('status'))
+                new_val = 0 if cur_active else 1
+                with conn.cursor() as c:
+                    c.execute("UPDATE brands SET status = %s WHERE id = %s", [new_val, int(bid)])
+                cache.clear()
+                messages.success(request, f"Brand #{bid} {'deactivated' if cur_active else 'activated'}.")
+            return redirect(request.get_full_path())
+
+    raw_brands = _fetch_all_safe(conn, "SELECT * FROM brands ORDER BY id DESC")
+    comp_map = {c.id: c.name for c in _safe_hostinger_query(lambda: list(AppCompanies.objects.all()), [])}
+    main_cat_map = {m.id: m.name for m in _safe_hostinger_query(lambda: list(MainCategories.objects.all()), [])}
+    prod_counts = {
+        _to_int(r.get('brand_id'), 0): _to_int(r.get('cnt'), 0)
+        for r in _fetch_all_safe(conn, "SELECT brand_id, COUNT(*) AS cnt FROM products GROUP BY brand_id")
     }
-    return render(request, 'core/app_brand_list.html', context)
+
+    query = request.GET.get('q', '').strip().lower()
+    status_filter = request.GET.get('status', '').strip()
+    tm_filter = request.GET.get('tm_type', '').strip().lower()
+
+    active_count = 0
+    registered_count = 0
+    filtered = []
+
+    for r in raw_brands:
+        bid = _to_int(r.get('id'), 0)
+        cid = _to_int(r.get('company_id'), 0)
+        mid = _to_int(r.get('mid'), 0)
+        is_active = is_company_active(r.get('status'))
+        tm_label, tm_badge = normalize_brand_tm_status(r.get('type'), r.get('trademarkno'))
+        if is_active:
+            active_count += 1
+        if tm_label == 'Registered':
+            registered_count += 1
+
+        comp_name = comp_map.get(cid) or f"Company #{cid}" if cid else "Unassigned"
+        item = {
+            'id': bid,
+            'name': r.get('name') or f"Brand #{bid}",
+            'company_id': cid,
+            'company_name': comp_name,
+            'main_category_name': main_cat_map.get(mid, f"Category #{mid}" if mid else "-"),
+            'trademarkno': r.get('trademarkno') or '-',
+            'tm_label': tm_label,
+            'tm_badge': tm_badge,
+            'is_active': is_active,
+            'image_url': resolve_company_media_url(r.get('image')),
+            'products_count': prod_counts.get(bid, 0),
+            'adminresponse': r.get('adminresponse') or '',
+            'created_at_ist': format_ist_str(r.get('created_at')) if r.get('created_at') else '-',
+        }
+        if query and query not in f"{item['name']} {comp_name} {item['trademarkno']}".lower():
+            continue
+        if status_filter == '1' and not is_active:
+            continue
+        if status_filter == '0' and is_active:
+            continue
+        if tm_filter and tm_label.lower() != tm_filter:
+            continue
+        filtered.append(item)
+
+    paginator = Paginator(filtered, 20)
+    brands = paginator.get_page(request.GET.get('page'))
+
+    return render(request, 'core/app_brand_list.html', {
+        'brands': brands,
+        'total_brands': len(raw_brands),
+        'active_count': active_count,
+        'registered_count': registered_count,
+        'query': request.GET.get('q', '').strip(),
+        'selected_status': status_filter,
+        'selected_tm_type': request.GET.get('tm_type', '').strip(),
+    })
 
 
 @login_required
@@ -4167,9 +4625,17 @@ def app_company_detail(request, company_id):
             messages.success(request, msg) if ok else messages.error(request, msg)
             return redirect('app_company_detail', company_id=company_id)
 
+    from .services.settlement_window_service import fetch_settlements_with_21d_window
+    payout_settlements, payout_summary = _safe_hostinger_query(
+        lambda: fetch_settlements_with_21d_window(company_id=company_id),
+        ([], {}),
+    ) or ([], {})
+
     company_detail = build_enriched_company_detail(company_row)
     context = {
         'cd': company_detail,
+        'payout_settlements': payout_settlements,
+        'payout_summary': payout_summary,
         'main_categories': fetch_main_categories_list(),
         'crm_employees': get_assignable_crm_employees(),
     }
@@ -4179,37 +4645,285 @@ def app_company_detail(request, company_id):
 @login_required
 @user_passes_test(is_admin)
 def app_ticket_list(request):
-    """View to show all support tickets."""
-    tickets = _safe_hostinger_query(lambda: list(AppTickets.objects.all().order_by('-created_at')), [])
-    
-    context = {
+    """View to manage support tickets with user lookup, internal notes, filters, and admin reply."""
+    from django.db import connections
+    from .models import TicketInternalNote
+    from .services.order_detail_service import format_ist_str
+    from .services.product_detail_service import _to_int
+    from .services.settlement_window_service import _fetch_all_safe
+
+    conn = connections['hostinger_db']
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        tid = request.POST.get('ticket_id')
+        if action == 'reply_ticket' and tid:
+            new_status = request.POST.get('status') or 'Closed'
+            adminmsg = (request.POST.get('adminmsg') or '').strip()
+            internal_note = (request.POST.get('internal_note') or '').strip()
+            now_str = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+            with conn.cursor() as c:
+                c.execute(
+                    "UPDATE tickets SET adminmsg = %s, status = %s, updated_at = %s WHERE id = %s",
+                    [adminmsg, new_status, now_str, int(tid)],
+                )
+            if internal_note:
+                TicketInternalNote.objects.create(ticket_id=int(tid), note=internal_note, created_by=request.user)
+            messages.success(request, f"Ticket #{tid} updated ({new_status}).")
+            return redirect(request.get_full_path())
+
+    raw_tickets = _fetch_all_safe(conn, "SELECT * FROM tickets ORDER BY id DESC")
+    user_map = {u.id: u for u in _safe_hostinger_query(lambda: list(HostingerUser.objects.all()), [])}
+    comp_by_user = {c.user_id: c for c in _safe_hostinger_query(lambda: list(AppCompanies.objects.all()), [])}
+    notes_map = {}
+    for n in TicketInternalNote.objects.select_related('created_by').order_by('-created_at'):
+        notes_map.setdefault(n.ticket_id, []).append(n)
+
+    query = request.GET.get('q', '').strip().lower()
+    status_filter = request.GET.get('status', '').strip().lower()
+    open_count = 0
+    closed_count = 0
+    filtered = []
+
+    for r in raw_tickets:
+        tid = _to_int(r.get('id'), 0)
+        uid = _to_int(r.get('user_id'), 0)
+        st = str(r.get('status') or 'Open').strip()
+        if st.lower() == 'closed':
+            closed_count += 1
+        else:
+            open_count += 1
+        u = user_map.get(uid)
+        comp = comp_by_user.get(uid)
+        item = {
+            'id': tid,
+            'topic': r.get('topic') or '-',
+            'msg': r.get('msg') or '',
+            'adminmsg': r.get('adminmsg') or '',
+            'user_id': uid,
+            'user_name': u.name if u else f"User #{uid}",
+            'user_email': u.email if u else '',
+            'company_id': comp.id if comp else None,
+            'company_name': comp.name if comp else '',
+            'status': st,
+            'internal_notes': notes_map.get(tid, []),
+            'created_at_ist': format_ist_str(r.get('created_at')) if r.get('created_at') else '-',
+        }
+        if query and query not in f"{item['topic']} {item['msg']} {item['user_name']} {item['company_name']} {tid}".lower():
+            continue
+        if status_filter and st.lower() != status_filter:
+            continue
+        filtered.append(item)
+
+    paginator = Paginator(filtered, 20)
+    tickets = paginator.get_page(request.GET.get('page'))
+
+    return render(request, 'core/app_ticket_list.html', {
         'tickets': tickets,
-    }
-    return render(request, 'core/app_ticket_list.html', context)
+        'total_tickets': len(raw_tickets),
+        'open_count': open_count,
+        'closed_count': closed_count,
+        'query': request.GET.get('q', '').strip(),
+        'selected_status': request.GET.get('status', '').strip(),
+    })
 
 
 @login_required
 @user_passes_test(is_admin)
 def app_wallet_transactions(request):
-    """View to show all wallet transactions."""
-    transactions = _safe_hostinger_query(lambda: list(AppWallet.objects.all().order_by('-created_at')), [])
-    
-    context = {
+    """View to track all seller/user wallet transactions with totals, user names, IST timestamps, and filters."""
+    from django.db import connections
+    from .services.order_detail_service import format_ist_str
+    from .services.product_detail_service import _to_float, _to_int
+    from .services.settlement_window_service import _fetch_all_safe
+
+    conn = connections['hostinger_db']
+    raw_txns = _fetch_all_safe(conn, "SELECT * FROM wallet ORDER BY created_at DESC")
+    user_map = {u.id: u.name for u in _safe_hostinger_query(lambda: list(HostingerUser.objects.all()), [])}
+    comp_by_user = {c.user_id: c.name for c in _safe_hostinger_query(lambda: list(AppCompanies.objects.all()), [])}
+
+    query = request.GET.get('q', '').strip().lower()
+    entry_type = request.GET.get('entry_type', '').strip().lower()
+
+    total_credited = 0.0
+    total_debited = 0.0
+    filtered = []
+
+    for r in raw_txns:
+        uid = _to_int(r.get('user_id'), 0)
+        credit = _to_float(r.get('credit'), 0.0)
+        debit = _to_float(r.get('debit'), 0.0)
+        balance = _to_float(r.get('balance'), 0.0)
+        total_credited += credit
+        total_debited += debit
+
+        seller_name = comp_by_user.get(uid) or user_map.get(uid) or f"User #{uid}"
+        item = {
+            'order_id': _to_int(r.get('order_id'), 0),
+            'orderno': r.get('orderno') or '-',
+            'user_id': uid,
+            'seller_name': seller_name,
+            'msg': r.get('msg') or '-',
+            'addby': r.get('addby') or '-',
+            'credit': credit,
+            'debit': debit,
+            'balance': balance,
+            'created_at_ist': format_ist_str(r.get('created_at')) if r.get('created_at') else '-',
+        }
+        if query and query not in f"{item['orderno']} {item['msg']} {seller_name} {item['addby']}".lower():
+            continue
+        if entry_type == 'credit' and credit <= 0:
+            continue
+        if entry_type == 'debit' and debit <= 0:
+            continue
+        filtered.append(item)
+
+    paginator = Paginator(filtered, 25)
+    transactions = paginator.get_page(request.GET.get('page'))
+
+    return render(request, 'core/app_wallet_list.html', {
         'transactions': transactions,
-    }
-    return render(request, 'core/app_wallet_list.html', context)
+        'total_entries': len(raw_txns),
+        'total_credited': total_credited,
+        'total_debited': total_debited,
+        'net_wallet': total_credited - total_debited,
+        'query': request.GET.get('q', '').strip(),
+        'selected_entry_type': request.GET.get('entry_type', '').strip(),
+    })
+
+
+@login_required
+@user_passes_test(is_admin)
+def payout_window_dashboard(request):
+    """CRM Admin 21-Day Seller Payout & Return Window Console."""
+    from .services.settlement_window_service import (
+        fetch_settlements_with_21d_window,
+        sync_21day_eligibility_crm,
+        update_settlement_payout_crm,
+    )
+
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action == 'sync_21d_eligibility':
+            promoted = sync_21day_eligibility_crm()
+            messages.success(request, f"21-day payout eligibility synced. Promoted {promoted} matured settlement(s) to Eligible.")
+            return redirect(request.get_full_path())
+        elif action == 'update_settlement_status':
+            ok, msg = update_settlement_payout_crm(
+                settlement_id=request.POST.get('settlement_id'),
+                new_status=request.POST.get('settlement_status'),
+                payout_reference=request.POST.get('payout_reference'),
+                payout_mode=request.POST.get('payout_mode'),
+                notes=request.POST.get('notes'),
+                actor=request.user,
+            )
+            messages.success(request, msg) if ok else messages.error(request, msg)
+            return redirect(request.get_full_path())
+
+    query = request.GET.get('q', '').strip()
+    stage = request.GET.get('window_stage', '').strip()
+    st_status = request.GET.get('settlement_status', '').strip()
+
+    rows, summary = fetch_settlements_with_21d_window(
+        search=query,
+        window_stage=stage,
+        settlement_status=st_status,
+    )
+    paginator = Paginator(rows, 20)
+    page_obj = paginator.get_page(request.GET.get('page'))
+
+    return render(request, 'core/payout_window_dashboard.html', {
+        'page_obj': page_obj,
+        'summary': summary,
+        'query': query,
+        'selected_stage': stage,
+        'selected_status': st_status,
+    })
+
+
+@login_required
+@user_passes_test(is_admin)
+def payout_window_export_csv(request):
+    """Export 21-day seller payout schedule to CSV."""
+    import csv
+    from .services.settlement_window_service import fetch_settlements_with_21d_window
+
+    rows, _ = fetch_settlements_with_21d_window(
+        search=request.GET.get('q', '').strip(),
+        window_stage=request.GET.get('window_stage', '').strip(),
+        settlement_status=request.GET.get('settlement_status', '').strip(),
+    )
+
+    resp = HttpResponse(content_type='text/csv')
+    resp['Content-Disposition'] = 'attachment; filename="crm_21day_payout_window.csv"'
+    writer = csv.writer(resp)
+    writer.writerow([
+        'Settlement Ref', 'Order No', 'Company / Seller', 'Dispatch Date (IST)',
+        '21-Day Progress', 'Expected Payout Date', 'Gross Amount',
+        'Commission', 'Commission GST', 'TCS', 'Return Hold / Deduction',
+        'Net Payable', 'Status', 'Payout Mode', 'UTR / Reference',
+    ])
+    for st in rows:
+        writer.writerow([
+            st['settlement_ref'],
+            st['order_no'],
+            st['company_name'],
+            st['dispatched_at_ist'],
+            st['status_label'],
+            st['payout_due_at_ist'],
+            f"{st['gross_order_amount']:.2f}",
+            f"{st['commission_amount']:.2f}",
+            f"{st['commission_gst_amount']:.2f}",
+            f"{st['tcs_amount']:.2f}",
+            f"{(st['disputed_hold_amount'] + st['approved_return_deduction']):.2f}",
+            f"{st['effective_payable']:.2f}",
+            st['settlement_status'].upper(),
+            st['payout_mode'],
+            st['payout_reference'],
+        ])
+    return resp
 
 
 @login_required
 @user_passes_test(is_admin)
 def app_faq_list(request):
-    """View to show all FAQs."""
-    faqs = _safe_hostinger_query(lambda: list(AppFaqs.objects.all().order_by('-created_at')), [])
-    
-    context = {
+    """View to show all FAQs with search and normalized active state."""
+    from django.db import connections
+    from .services.company_service import is_company_active
+    from .services.order_detail_service import format_ist_str
+    from .services.product_detail_service import _to_int
+    from .services.settlement_window_service import _fetch_all_safe
+
+    conn = connections['hostinger_db']
+    if request.method == 'POST' and request.POST.get('action') == 'toggle_status' and request.POST.get('faq_id'):
+        fid = int(request.POST.get('faq_id'))
+        row = _fetch_all_safe(conn, "SELECT id, status FROM faqs WHERE id = %s LIMIT 1", [fid])
+        if row:
+            new_val = 0 if is_company_active(row[0].get('status')) else 1
+            with conn.cursor() as c:
+                c.execute("UPDATE faqs SET status = %s WHERE id = %s", [new_val, fid])
+            messages.success(request, f"FAQ #{fid} status updated.")
+        return redirect(request.get_full_path())
+
+    query = request.GET.get('q', '').strip().lower()
+    raw_faqs = _fetch_all_safe(conn, "SELECT * FROM faqs ORDER BY id DESC")
+    faqs = []
+    for r in raw_faqs:
+        q_txt = r.get('question') or ''
+        a_txt = r.get('answer') or ''
+        if query and query not in f"{q_txt} {a_txt}".lower():
+            continue
+        faqs.append({
+            'id': _to_int(r.get('id'), 0),
+            'question': q_txt,
+            'answer': a_txt,
+            'is_active': is_company_active(r.get('status')),
+            'updated_at_ist': format_ist_str(r.get('updated_at')) if r.get('updated_at') else '-',
+        })
+
+    return render(request, 'core/app_faq_list.html', {
         'faqs': faqs,
-    }
-    return render(request, 'core/app_faq_list.html', context)
+        'query': request.GET.get('q', '').strip(),
+    })
 
 
 # ==========================================

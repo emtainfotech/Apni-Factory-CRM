@@ -237,17 +237,30 @@ def _fetch_orders_snapshot(start_date=None, end_date=None):
         settlements_map = {}
         try:
             cur.execute(
-                "SELECT order_id, settlement_ref, settlement_status, net_seller_payable, payout_due_at, payout_reference "
+                "SELECT order_id, settlement_ref, settlement_status, net_seller_payable, "
+                "dispatched_at, payout_due_at, payout_reference, has_active_return "
                 "FROM seller_settlements ORDER BY id DESC"
             )
-            for s_oid, s_ref, s_st, s_net, s_due, s_utr in cur.fetchall():
+            for row in cur.fetchall():
+                s_oid, s_ref, s_st, s_net, s_disp, s_due, s_utr, s_ret = row
                 if s_oid and s_oid not in settlements_map:
+                    from core.services.settlement_window_service import compute_payout_window_metrics
+                    w_m = compute_payout_window_metrics({
+                        'settlement_status': s_st,
+                        'net_seller_payable': s_net,
+                        'dispatched_at': s_disp,
+                        'payout_due_at': s_due,
+                        'has_active_return': s_ret,
+                    })
                     settlements_map[s_oid] = {
                         'settlement_ref': s_ref,
                         'settlement_status': s_st,
                         'net_seller_payable': _to_float(s_net, 0.0),
                         'payout_due_at': _to_ist_dt(s_due),
                         'payout_reference': s_utr,
+                        'payout_window_label': w_m['status_label'],
+                        'payout_window_badge': w_m['badge'],
+                        'payout_days_elapsed': w_m['days_elapsed'],
                     }
         except Exception:
             pass
@@ -326,6 +339,9 @@ def _fetch_orders_snapshot(start_date=None, end_date=None):
         rec['settlement_status'] = settle_meta.get('settlement_status') or ''
         rec['settlement_ref'] = settle_meta.get('settlement_ref') or ''
         rec['net_seller_payable'] = settle_meta.get('net_seller_payable', 0.0)
+        rec['payout_window_label'] = settle_meta.get('payout_window_label') or ''
+        rec['payout_window_badge'] = settle_meta.get('payout_window_badge') or 'secondary'
+        rec['payout_days_elapsed'] = settle_meta.get('payout_days_elapsed', 0)
         items.append(rec)
 
     return items

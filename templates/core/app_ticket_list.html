@@ -3,27 +3,65 @@
 
 {% block content %}
 <div class="mb-9">
-    <div class="row g-3 mb-4 align-items-center">
+    <div class="row g-3 mb-4 align-items-center justify-content-between">
         <div class="col">
             <h2 class="mb-0">Support Tickets</h2>
-            <p class="text-body-tertiary mb-0">Manage all help desk requests from application users</p>
+            <p class="text-body-tertiary mb-0">Respond to seller/buyer support tickets, log internal CRM notes, and track resolution status.</p>
         </div>
-        <div class="col-auto">
-            <span class="badge badge-phoenix badge-phoenix-warning fs-8">Support Queue</span>
+        <div class="col-auto d-flex gap-2">
+            <span class="badge badge-phoenix badge-phoenix-primary fs-9">Total: {{ total_tickets }}</span>
+            <span class="badge badge-phoenix badge-phoenix-warning fs-9">Open: {{ open_count }}</span>
+            <span class="badge badge-phoenix badge-phoenix-success fs-9">Closed: {{ closed_count }}</span>
+        </div>
+    </div>
+
+    {% if messages %}
+    <div class="mb-3">
+        {% for message in messages %}
+        <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
+            {{ message }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="card shadow-sm border-0 mb-4">
+        <div class="card-body p-3">
+            <form method="GET" class="row g-2 align-items-end">
+                <div class="col-12 col-md-6">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Search</label>
+                    <input type="search" name="q" value="{{ query }}" class="form-control form-control-sm" placeholder="Ticket ID, topic, message, user, company...">
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary mb-1">Status</label>
+                    <select name="status" class="form-select form-select-sm">
+                        <option value="">All Statuses</option>
+                        <option value="Open" {% if selected_status == 'Open' %}selected{% endif %}>Open</option>
+                        <option value="In Progress" {% if selected_status == 'In Progress' %}selected{% endif %}>In Progress</option>
+                        <option value="Closed" {% if selected_status == 'Closed' %}selected{% endif %}>Closed</option>
+                    </select>
+                </div>
+                <div class="col-6 col-md-3 d-flex gap-1">
+                    <button type="submit" class="btn btn-sm btn-primary flex-grow-1">Filter</button>
+                    <a href="{% url 'app_ticket_list' %}" class="btn btn-sm btn-phoenix-secondary">Reset</a>
+                </div>
+            </form>
         </div>
     </div>
 
     <div class="card shadow-sm border-0">
         <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-sm fs-9 mb-0">
+                <table class="table table-hover table-sm fs-9 mb-0">
                     <thead class="bg-body-tertiary">
                         <tr>
-                            <th class="ps-4" style="width: 250px;">Topic</th>
-                            <th>User Message</th>
-                            <th>Admin Response</th>
+                            <th class="ps-4" style="min-width: 220px;">Ticket &amp; User / Company</th>
+                            <th>Message</th>
+                            <th>Admin Response &amp; CRM Notes</th>
                             <th class="text-center">Status</th>
-                            <th class="text-end pe-4">Created Date</th>
+                            <th>Created (IST)</th>
+                            <th class="text-end pe-4">Action</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -31,28 +69,108 @@
                         <tr class="align-middle">
                             <td class="ps-4 py-3">
                                 <div class="fw-bold text-primary mb-1">{{ ticket.topic }}</div>
-                                <small class="text-info">ID: #{{ ticket.id }} | User ID: {{ ticket.user_id }}</small>
+                                <div class="fs-10 text-body-secondary">
+                                    Ticket #{{ ticket.id }} &bull;
+                                    <a href="{% url 'app_user_detail' ticket.user_id %}" class="fw-semibold text-decoration-none">{{ ticket.user_name }}</a>
+                                </div>
+                                {% if ticket.company_name %}
+                                <div class="fs-11 text-info">
+                                    <a href="{% url 'app_company_detail' ticket.company_id %}" class="text-decoration-none">{{ ticket.company_name }}</a>
+                                </div>
+                                {% endif %}
                             </td>
-                            <td><p class="mb-0 text-body-highlight line-clamp-2">{{ ticket.msg }}</p></td>
-                            <td><p class="mb-0 text-success line-clamp-2">{{ ticket.adminmsg|default:"No response yet" }}</p></td>
+                            <td><p class="mb-0 text-body-highlight">{{ ticket.msg }}</p></td>
+                            <td class="fs-10">
+                                <div class="text-success">{{ ticket.adminmsg|default:"No response yet" }}</div>
+                                {% if ticket.internal_notes %}
+                                <div class="mt-1 text-body-tertiary">
+                                    <i class="fas fa-sticky-note text-warning me-1"></i>{{ ticket.internal_notes|length }} internal note{{ ticket.internal_notes|length|pluralize }}:
+                                    <em>{{ ticket.internal_notes.0.note|truncatechars:60 }}</em>
+                                </div>
+                                {% endif %}
+                            </td>
                             <td class="text-center">
-                                {% if ticket.status == 'Open' or ticket.status == 'open' %}
+                                {% if ticket.status|lower == 'open' %}
                                 <span class="badge badge-phoenix badge-phoenix-warning">{{ ticket.status }}</span>
-                                {% elif ticket.status == 'Closed' or ticket.status == 'closed' %}
+                                {% elif ticket.status|lower == 'closed' %}
                                 <span class="badge badge-phoenix badge-phoenix-success">{{ ticket.status }}</span>
                                 {% else %}
                                 <span class="badge badge-phoenix badge-phoenix-info">{{ ticket.status }}</span>
                                 {% endif %}
                             </td>
-                            <td class="text-end pe-4 text-body-tertiary">{{ ticket.created_at|date:"d M Y, H:i" }}</td>
+                            <td class="fs-10 text-body-tertiary">{{ ticket.created_at_ist }}</td>
+                            <td class="text-end pe-4">
+                                <button class="btn btn-xs btn-phoenix-primary" data-bs-toggle="modal" data-bs-target="#replyTicketModal-{{ ticket.id }}">
+                                    <i class="fas fa-reply me-1"></i>Respond
+                                </button>
+                            </td>
                         </tr>
                         {% empty %}
-                        <tr><td colspan="5" class="text-center py-5">No tickets found.</td></tr>
+                        <tr><td colspan="6" class="text-center py-5 text-body-tertiary">No tickets found.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
         </div>
+        {% if tickets.has_other_pages %}
+        <div class="card-footer bg-body-emphasis d-flex justify-content-between align-items-center">
+            <span class="fs-10 text-body-tertiary">Showing {{ tickets.start_index }} to {{ tickets.end_index }} of {{ tickets.paginator.count }} tickets</span>
+            <nav>
+                <ul class="pagination pagination-sm mb-0">
+                    {% if tickets.has_previous %}
+                    <li class="page-item"><a class="page-link" href="?page={{ tickets.previous_page_number }}&q={{ query }}&status={{ selected_status }}">Previous</a></li>
+                    {% endif %}
+                    <li class="page-item active"><span class="page-link">{{ tickets.number }} / {{ tickets.paginator.num_pages }}</span></li>
+                    {% if tickets.has_next %}
+                    <li class="page-item"><a class="page-link" href="?page={{ tickets.next_page_number }}&q={{ query }}&status={{ selected_status }}">Next</a></li>
+                    {% endif %}
+                </ul>
+            </nav>
+        </div>
+        {% endif %}
     </div>
 </div>
+
+{% for ticket in tickets %}
+<div class="modal fade" id="replyTicketModal-{{ ticket.id }}" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-primary py-3">
+                <h5 class="modal-title text-white fw-bold"><i class="fas fa-headset me-2"></i>Ticket #{{ ticket.id }}: {{ ticket.topic }}</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form method="POST">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="reply_ticket">
+                <input type="hidden" name="ticket_id" value="{{ ticket.id }}">
+                <div class="modal-body p-4">
+                    <div class="p-2 rounded bg-body-tertiary mb-3 fs-10">
+                        <strong>User Query:</strong> {{ ticket.msg }}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Status</label>
+                        <select name="status" class="form-select">
+                            <option value="Open" {% if ticket.status|lower == 'open' %}selected{% endif %}>Open</option>
+                            <option value="In Progress" {% if ticket.status|lower == 'in progress' %}selected{% endif %}>In Progress</option>
+                            <option value="Closed" {% if ticket.status|lower == 'closed' %}selected{% endif %}>Closed</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Admin Response (Visible to User)</label>
+                        <textarea name="adminmsg" rows="3" class="form-control">{{ ticket.adminmsg }}</textarea>
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label fw-semibold">Add Internal CRM Note (Team Only)</label>
+                        <textarea name="internal_note" rows="2" class="form-control" placeholder="Optional internal escalation note..."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light border-top-0 py-3">
+                    <button type="button" class="btn btn-phoenix-secondary btn-sm px-4" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm px-4">Update Ticket</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endfor %}
 {% endblock %}

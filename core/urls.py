@@ -107,6 +107,8 @@ urlpatterns = [
     path('companies/<int:company_id>/', views.app_company_detail, name='app_company_detail'),
     path('support/tickets/', views.app_ticket_list, name='app_ticket_list'),
     path('wallet/transactions/', views.app_wallet_transactions, name='app_wallet_list'),
+    path('settlements/', views.payout_window_dashboard, name='payout_window_dashboard'),
+    path('settlements/export-csv/', views.payout_window_export_csv, name='payout_window_export_csv'),
     path('faqs/', views.app_faq_list, name='app_faq_list'),
 
     # Invoice Routes

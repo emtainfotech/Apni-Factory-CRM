@@ -2,14 +2,15 @@
     <table class="table table-hover fs-9 mb-0">
         <thead class="bg-body-tertiary">
             <tr>
-                <th class="ps-4 py-3" style="width: 250px;">Name</th>
-                <th class="py-3">Email Address</th>
-                <th class="py-3">Mobile No</th>
-                <th class="py-3">WhatsApp No</th>
-                <th class="py-3">Employee</th>
-                <th class="py-3">GST/PAN</th>
-                <th class="py-3">GST Status</th>
-                <th class="py-3">Registered Date</th>
+                <th class="ps-3 py-3" style="width: 36px;">
+                    <input type="checkbox" class="form-check-input" id="selectAllBuyers">
+                </th>
+                <th class="py-3" style="min-width: 220px;">Buyer / Firm &amp; City</th>
+                <th class="py-3">Contact Details</th>
+                <th class="py-3 text-center">Orders &amp; Spend</th>
+                <th class="py-3">Assigned Employee</th>
+                <th class="py-3">GSTIN &amp; Status</th>
+                <th class="py-3">Registered (IST)</th>
                 <th class="text-end pe-4 py-3">Actions</th>
             </tr>
         </thead>
@@ -19,7 +20,6 @@
     </table>
 </div>
 
-<!-- Pagination -->
 {% if page_obj.has_other_pages %}
 <div class="p-4 border-top border-translucent d-flex justify-content-between align-items-center bg-body-emphasis">
     <p class="mb-0 fs-10 text-body-tertiary">
@@ -29,13 +29,13 @@
         <ul class="pagination pagination-sm mb-0">
             {% if page_obj.has_previous %}
             <li class="page-item">
-                <button class="page-link" hx-get="{% url 'app_customer_list' %}?page={{ page_obj.previous_page_number }}{% if query %}&q={{ query }}{% endif %}" hx-target="#app-customer-table-wrapper" hx-indicator="#app-spinner">Previous</button>
+                <button class="page-link" hx-get="{% url 'app_customer_list' %}?page={{ page_obj.previous_page_number }}&q={{ query }}&gst_status={{ selected_gst }}&assigned_to={{ selected_assigned_to }}&orders_filter={{ selected_orders_filter }}" hx-target="#app-customer-table-wrapper" hx-indicator="#app-spinner">Previous</button>
             </li>
             {% endif %}
             <li class="page-item active"><span class="page-link">{{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span></li>
             {% if page_obj.has_next %}
             <li class="page-item">
-                <button class="page-link" hx-get="{% url 'app_customer_list' %}?page={{ page_obj.next_page_number }}{% if query %}&q={{ query }}{% endif %}" hx-target="#app-customer-table-wrapper" hx-indicator="#app-spinner">Next</button>
+                <button class="page-link" hx-get="{% url 'app_customer_list' %}?page={{ page_obj.next_page_number }}&q={{ query }}&gst_status={{ selected_gst }}&assigned_to={{ selected_assigned_to }}&orders_filter={{ selected_orders_filter }}" hx-target="#app-customer-table-wrapper" hx-indicator="#app-spinner">Next</button>
             </li>
             {% endif %}
         </ul>
