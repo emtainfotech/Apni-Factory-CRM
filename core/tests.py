@@ -1,10 +1,18 @@
 import json
+from datetime import datetime, timezone as dt_timezone
 from unittest.mock import patch
 from django.test import TestCase
 from django.urls import reverse
 
 from authentication.models import User
+from core.models import OrderActivityLog
 from core.services.hostinger_utils import SchemaSafeRow
+from core.services.order_detail_service import (
+    build_enriched_order_items,
+    build_pipeline_steps,
+    build_unified_order_logs,
+    to_ist_datetime,
+)
 from core.services.product_detail_service import (
     build_shade_groups_matrix,
     compute_display_price,
@@ -245,3 +253,165 @@ class ProductDetailViewTests(TestCase):
 
         post_resp = self.client.post(reverse('product_detail', args=[263]), {'action': 'toggle_status'}, follow=True)
         self.assertContains(post_resp, 'Only Admins can update product status')
+
+
+class OrderDetailAndLogsTests(TestCase):
+    def setUp(self):
+        self.admin_user = User.objects.create_user(
+            username='ordadmin',
+            email='ordadmin@apnifactory.local',
+            password='Password123!',
+            role='admin',
+            is_superuser=True,
+            is_staff=True,
+        )
+
+    def test_to_ist_datetime_converts_utc_without_double_shift(self):
+        naive_utc = datetime(2026, 12, 21, 9, 21, 0)
+        ist_dt = to_ist_datetime(naive_utc)
+        self.assertEqual(ist_dt.strftime('%Y-%m-%d %H:%M'), '2026-12-21 14:51')
+
+        aware_utc = datetime(2026, 12, 21, 9, 21, 0, tzinfo=dt_timezone.utc)
+        ist_dt2 = to_ist_datetime(aware_utc)
+        self.assertEqual(ist_dt2.strftime('%Y-%m-%d %H:%M'), '2026-12-21 14:51')
+
+        # Already IST aware stays IST
+        ist_dt3 = to_ist_datetime(ist_dt2)
+        self.assertEqual(ist_dt3.strftime('%Y-%m-%d %H:%M'), '2026-12-21 14:51')
+
+    def test_build_enriched_order_items_sums_all_variant_subtotals(self):
+        attrs = json.dumps([
+            {'color': 'Blue', 'boxpacking': '1 Ltr', 'boxpcs': 12, 'qty': 1, 'unitprice': 0.20, 'totalprice': 0.20},
+            {'color': 'Blue', 'boxpacking': '500 ML', 'boxpcs': 24, 'qty': 2, 'unitprice': 0.40, 'totalprice': 0.80},
+            {'color': 'Red', 'boxpacking': '5 LTR', 'boxpcs': 4, 'qty': 1, 'unitprice': 1.50, 'totalprice': 1.50},
+        ])
+        od_rows = [SchemaSafeRow({'id': 1, 'product_id': 45, 'productname': 'Hand Wash Liquid', 'hsn': '34013000', 'attribute': attrs})]
+        products = {45: SchemaSafeRow({'id': 45, 'name': 'Hand Wash Liquid', 'user_id': 38, 'brand_id': 2, 'category_id': 3})}
+        brands = {2: SchemaSafeRow({'id': 2, 'name': 'Mr Shine'})}
+        cats = {3: SchemaSafeRow({'id': 3, 'name': 'Home Care'})}
+        users = {38: SchemaSafeRow({'id': 38, 'name': 'ZUZER MALAK'})}
+        companies = {38: SchemaSafeRow({'user_id': 38, 'name': 'SKY PRODUCTS', 'mobile': '9806476715', 'city': 'RAIPUR'})}
+
+        items, totals = build_enriched_order_items(
+            od_rows, products, brands, cats, users, companies, shades_by_name={'blue': '#1D4ED8'}
+        )
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['item_total_qty'], 4)
+        self.assertEqual(items[0]['item_total_amount'], 2.50)
+        self.assertEqual(items[0]['variants'][0]['shade_hex'], '#1D4ED8')
+        self.assertEqual(totals['total_qty'], 4)
+        self.assertEqual(totals['items_subtotal'], 2.50)
+
+    def test_pipeline_steps_and_delivered_fallback_message(self):
+        steps, msg = build_pipeline_steps('delivered', is_paid=True, payment_bucket='paid')
+        self.assertTrue(all(s['done'] for s in steps))
+        self.assertIn('delivered', msg.lower())
+
+    def test_unified_logs_and_order_detail_view_and_exports(self):
+        dt_created = to_ist_datetime(datetime(2026, 12, 21, 9, 21, 0))
+        mock_payload = {
+            'order': SchemaSafeRow({
+                'id': 58,
+                'orderno': 'AF20261221135314',
+                'customer_id': 6,
+                'user_id': 38,
+                'grandtotal': 7.93,
+                'netamount': 6.72,
+                'taxamount': 1.21,
+                'sellercouponamount': 0.0,
+                'admincouponamount': 0.0,
+                'payment_status': 'paid',
+            }),
+            'order_created_ist': dt_created,
+            'order_paid_ist': dt_created,
+            'order_items': [
+                {
+                    'id': 1,
+                    'product_id': 45,
+                    'product_exists': True,
+                    'productname': 'Hand Wash Liquid',
+                    'product_image': 'https://example.com/p.png',
+                    'original_image': 'https://example.com/p.png',
+                    'hsn': '34013000',
+                    'brand_name': 'Mr Shine',
+                    'category_name': 'Cleaners',
+                    'vendor_info': {'user_id': 38, 'name': 'ZUZER MALAK', 'company': 'SKY PRODUCTS', 'mobile': '9806476715', 'city': 'RAIPUR'},
+                    'variants': [
+                        {'color': 'Blue', 'shade_hex': '#1D4ED8', 'boxpacking': '1 Ltr', 'box_pcs': 12, 'qty': 1, 'pr_price': 2.50, 'unit_price': 2.50, 'coupon': 0.0, 'after_coupon': 2.50, 'tax_pct': 18.0, 'tax_amount': 0.45, 'total_price': 2.50}
+                    ],
+                    'item_total_qty': 1,
+                    'item_total_amount': 2.50,
+                    'item_tax_total': 0.45,
+                    'item_discount_total': 0.0,
+                }
+            ],
+            'items_totals': {'items_count': 1, 'total_qty': 1, 'items_subtotal': 2.50, 'items_tax_total': 0.45, 'items_discount_total': 0.0},
+            'items_count': 1,
+            'total_qty': 1,
+            'order_tracks': [SchemaSafeRow({'id': 9, 'transname': 'Prem Transport', 'lrno': '1324', 'invoiceno': 'AFC-0987-099', 'ewaybillno': 'EWB123456', 'created_at': datetime(2026, 12, 21, 10, 0), 'created_at_ist': to_ist_datetime(datetime(2026, 12, 21, 10, 0)), 'text': 'Dispatched'})],
+            'order_statuses': [SchemaSafeRow({'id': 10, 'status': 'Delivered', 'msg': 'Buyer confirmed delivery', 'created_at': datetime(2026, 12, 21, 11, 0), 'created_at_ist': to_ist_datetime(datetime(2026, 12, 21, 11, 0))})],
+            'latest_status': SchemaSafeRow({'id': 10, 'status': 'Delivered', 'msg': 'Buyer confirmed delivery'}),
+            'latest_track': SchemaSafeRow({'id': 9, 'transname': 'Prem Transport', 'lrno': '1324', 'invoiceno': 'AFC-0987-099', 'ewaybillno': 'EWB123456'}),
+            'latest_txn': SchemaSafeRow({'id': 1, 'status': 'success', 'txnmethod': 'payu', 'txnid': 'TXN58'}),
+            'order_txns': [SchemaSafeRow({'id': 1, 'status': 'success', 'txnmethod': 'payu', 'txnid': 'TXN58', 'amount': 7.93, 'created_at_ist': dt_created})],
+            'order_fulfilment': None,
+            'order_settlement': SchemaSafeRow({
+                'settlement_ref': 'SET-0058', 'settlement_status': 'eligible',
+                'gross_order_amount': 7.93, 'commission_amount': 1.50, 'commission_gst_amount': 0.27,
+                'tcs_amount': 0.03, 'approved_return_deduction': 0.0, 'disputed_hold_amount': 0.0,
+                'net_seller_payable': 6.13, 'commission_invoice_no': 'AF/COM/2026/00058',
+            }),
+            'payout_countdown': {'days_elapsed': 21, 'days_remaining': 0, 'progress_percent': 100},
+            'wallet_rows': [],
+            'invoice_rows': [],
+            'return_requests': [],
+            'buyer_customer': SchemaSafeRow({'id': 6, 'name': 'sagar gurjar', 'mobile': '9340547135', 'email': 'sagar@test.com', 'gstorpan': '23ABCDE1234F1Z5'}),
+            'buyer_fallback_name': 'sagar gurjar',
+            'dispatch_summary': {'transporter': 'Prem Transport', 'transporter_contact': '9632587410', 'lr_no': '1324', 'billty_url': '', 'seller_invoice_no': 'AFC-0987-099', 'seller_invoice_url': '', 'ewaybill_no': 'EWB123456', 'ewaybill_url': ''},
+            'h_user': SchemaSafeRow({'id': 38, 'name': 'ZUZER MALAK', 'email': 'zuzer@test.com'}),
+            'h_company': SchemaSafeRow({'id': 1, 'name': 'SKY PRODUCTS', 'mobile': '9806476715', 'city': 'RAIPUR', 'state': 'CHHATTISGARH'}),
+            'seller_bank': None,
+            'address_data': {'name': 'sagar gurjar', 'landmark1': 'K62, Kalndi Gold City', 'city': 'INDORE', 'state': 'MADHYA PRADESH', 'pincode': '452010'},
+            'tax_details': [],
+            'admin_coupon_detail': None,
+            'is_paid': True,
+            'payment_bucket': 'paid',
+            'pipeline_bucket': 'delivered',
+            'display_status': 'Delivered',
+            'pipeline_steps': build_pipeline_steps('delivered', True, 'paid')[0],
+            'latest_update_msg': 'Buyer confirmed delivery',
+            'crm_logs': [],
+            'unified_logs': build_unified_order_logs(
+                SchemaSafeRow({'id': 58, 'orderno': 'AF20261221135314', 'customer_id': 6, 'grandtotal': 7.93, 'netamount': 6.72, 'taxamount': 1.21, 'created_at': datetime(2026, 12, 21, 9, 21, 0)}),
+                [], [], [], None, None, [], [], [], []
+            ),
+        }
+
+        self.client.force_login(self.admin_user)
+        with patch('core.services.order_detail_service.get_order_detail_payload', return_value=mock_payload):
+            resp = self.client.get(reverse('order_detail', args=[58]))
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, 'AF20261221135314')
+            self.assertContains(resp, '02:51 PM IST')
+            self.assertContains(resp, 'EWB123456')
+            self.assertContains(resp, 'AF/COM/2026/00058')
+            self.assertContains(resp, 'Complete Order Activity &amp; Audit Logs')
+            self.assertTrue(OrderActivityLog.objects.filter(hostinger_order_id=58, event_type='viewed').exists())
+
+            post_resp = self.client.post(reverse('order_detail', args=[58]), {
+                'action': 'add_order_log',
+                'event_type': 'call_followup',
+                'title': 'Confirmed with transporter',
+                'details': 'LR 1324 verified with Prem Transport',
+            })
+            self.assertEqual(post_resp.status_code, 302)
+            self.assertTrue(OrderActivityLog.objects.filter(hostinger_order_id=58, event_type='call_followup').exists())
+
+            csv_resp = self.client.get(reverse('export_single_order_logs', args=[58]) + '?format=csv')
+            self.assertEqual(csv_resp.status_code, 200)
+            self.assertIn('text/csv', csv_resp['Content-Type'])
+            self.assertIn('AF20261221135314', csv_resp.content.decode('utf-8'))
+
+            all_csv = self.client.get(reverse('export_all_order_logs_csv'))
+            self.assertEqual(all_csv.status_code, 200)
+            self.assertIn('Confirmed with transporter', all_csv.content.decode('utf-8'))

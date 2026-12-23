@@ -1228,3 +1228,49 @@ class AdminReportRecipient(models.Model):
             return digits[2:]
         return digits[-10:] if len(digits) >= 10 else digits
 
+
+class OrderActivityLog(models.Model):
+    """
+    CRM-side audit & operational activity log for shared Hostinger App Orders.
+    Stored in the CRM default database so shared Laravel tables remain untouched.
+    """
+    EVENT_CHOICES = (
+        ('viewed', 'Viewed Order'),
+        ('note_added', 'CRM Note Added'),
+        ('call_followup', 'Call / Buyer Follow-up'),
+        ('status_updated', 'Status / Tracking Note'),
+        ('log_generated', 'Audit Log Generated'),
+        ('invoice_printed', 'Order Receipt / Invoice Printed'),
+        ('shared', 'Order Summary Shared'),
+        ('exported', 'Audit Log Exported'),
+    )
+
+    hostinger_order_id = models.BigIntegerField(db_index=True)
+    orderno = models.CharField(max_length=120, db_index=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='order_activity_logs',
+    )
+    actor_name = models.CharField(max_length=150, default='System')
+    actor_role = models.CharField(max_length=50, default='system')
+    event_type = models.CharField(max_length=32, choices=EVENT_CHOICES, default='note_added', db_index=True)
+    title = models.CharField(max_length=200)
+    details = models.TextField(blank=True, default='')
+    metadata = models.JSONField(default=dict, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=['hostinger_order_id', '-created_at']),
+            models.Index(fields=['orderno', '-created_at']),
+        ]
+
+    def __str__(self):
+        return f"Order #{self.orderno} [{self.event_type}] by {self.actor_name}"
+
+

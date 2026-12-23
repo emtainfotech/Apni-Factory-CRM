@@ -5,7 +5,12 @@
     <div class="row g-3 mb-4 align-items-center justify-content-between">
         <div class="col-auto">
             <h2 class="mb-0">App Order Management</h2>
-            <p class="text-body-tertiary mb-0">Live payment-reconciled &amp; status-resolved orders from shared MySQL database.</p>
+            <p class="text-body-tertiary mb-0">Live payment-reconciled &amp; status-resolved orders from shared MySQL database (IST).</p>
+        </div>
+        <div class="col-auto">
+            <a href="{% url 'export_all_order_logs_csv' %}" class="btn btn-phoenix-secondary btn-sm">
+                <i class="fas fa-file-csv me-1"></i>Download CRM Order Logs
+            </a>
         </div>
     </div>
 
@@ -64,24 +69,26 @@
             <form class="row g-3 align-items-center" hx-get="{% url 'order_list' %}" hx-target="#order-table-wrapper" hx-trigger="change, keyup changed delay:500ms" hx-indicator="#order-spinner">
                 <div class="col-12 col-md-3">
                     <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Search Orders</label>
-                    <div class="search-box position-relative">
-                        <input class="form-control rounded-pill ps-5"
+                    <div class="position-relative">
+                        <span class="fas fa-search position-absolute top-50 start-0 translate-middle-y ms-3 text-body-tertiary" style="pointer-events: none;"></span>
+                        <input class="form-control rounded-pill"
+                               style="padding-left: 2.5rem;"
                                type="search"
                                name="q"
                                value="{{ query|default:'' }}"
                                placeholder="Order no, buyer, seller..." />
-                        <span class="fas fa-search search-box-icon position-absolute top-50 translate-middle-y ms-3 text-body-tertiary"></span>
                     </div>
                 </div>
                 <div class="col-12 col-md-3">
                     <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Filter by Address/City</label>
-                    <div class="search-box position-relative">
-                        <input class="form-control rounded-pill ps-5"
+                    <div class="position-relative">
+                        <span class="fas fa-map-marker-alt position-absolute top-50 start-0 translate-middle-y ms-3 text-body-tertiary" style="pointer-events: none;"></span>
+                        <input class="form-control rounded-pill"
+                               style="padding-left: 2.5rem;"
                                type="search"
                                name="address_q"
                                value="{{ address_query|default:'' }}"
                                placeholder="City, state, landmark..." />
-                        <span class="fas fa-map-marker-alt search-box-icon position-absolute top-50 translate-middle-y ms-3 text-body-tertiary"></span>
                     </div>
                 </div>
                 <div class="col-12 col-md-2">

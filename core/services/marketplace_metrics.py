@@ -1,7 +1,31 @@
 from decimal import Decimal
 import json
+from datetime import datetime, timezone as dt_timezone
+from zoneinfo import ZoneInfo
 from django.db import connections
 from django.utils import timezone
+
+
+IST_TZ = ZoneInfo('Asia/Kolkata')
+
+
+def _to_ist_dt(val):
+    if val is None or val == '':
+        return None
+    if isinstance(val, str):
+        for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%d %H:%M:%S.%f'):
+            try:
+                val = datetime.strptime(val.strip()[:26], fmt)
+                break
+            except ValueError:
+                continue
+        if isinstance(val, str):
+            return None
+    if not isinstance(val, datetime):
+        return val
+    if timezone.is_aware(val):
+        return val.astimezone(IST_TZ)
+    return val.replace(tzinfo=dt_timezone.utc).astimezone(IST_TZ)
 
 
 RMA_CLOSED_STATUSES = {'REJECTED', 'REFUND_PROCESSED', 'REPLACED', 'CLOSED'}
@@ -180,6 +204,54 @@ def _fetch_orders_snapshot(start_date=None, end_date=None):
         cols = [col[0] for col in (cur.description or [])]
         raw_rows = cur.fetchall()
 
+        # Schema-safe supplemental metadata: order items count/qty, tracking LR/invoice, settlements
+        item_counts_map = {}
+        try:
+            cur.execute("SELECT order_id, COUNT(*), attribute FROM orderdetail GROUP BY order_id, id")
+            for r_oid, _cnt, r_attr in cur.fetchall():
+                bucket = item_counts_map.setdefault(r_oid, {'products_count': 0, 'total_qty': 0})
+                bucket['products_count'] += 1
+                if r_attr:
+                    try:
+                        parsed = json.loads(r_attr)
+                        if isinstance(parsed, list):
+                            for a in parsed:
+                                bucket['total_qty'] += int(float(a.get('qty') or 0))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+        tracks_map = {}
+        try:
+            cur.execute("SELECT * FROM order_tracks ORDER BY id DESC")
+            t_cols = [c[0] for c in (cur.description or [])]
+            for row in cur.fetchall():
+                tr = dict(zip(t_cols, row))
+                tr_oid = tr.get('order_id')
+                if tr_oid and tr_oid not in tracks_map:
+                    tracks_map[tr_oid] = tr
+        except Exception:
+            pass
+
+        settlements_map = {}
+        try:
+            cur.execute(
+                "SELECT order_id, settlement_ref, settlement_status, net_seller_payable, payout_due_at, payout_reference "
+                "FROM seller_settlements ORDER BY id DESC"
+            )
+            for s_oid, s_ref, s_st, s_net, s_due, s_utr in cur.fetchall():
+                if s_oid and s_oid not in settlements_map:
+                    settlements_map[s_oid] = {
+                        'settlement_ref': s_ref,
+                        'settlement_status': s_st,
+                        'net_seller_payable': _to_float(s_net, 0.0),
+                        'payout_due_at': _to_ist_dt(s_due),
+                        'payout_reference': s_utr,
+                    }
+        except Exception:
+            pass
+
     items = []
     seen_order_ids = set()
     for row in raw_rows:
@@ -188,6 +260,11 @@ def _fetch_orders_snapshot(start_date=None, end_date=None):
         if oid in seen_order_ids:
             continue
         seen_order_ids.add(oid)
+
+        rec['created_at_raw'] = rec.get('created_at')
+        rec['created_at'] = _to_ist_dt(rec.get('created_at'))
+        rec['paid_at'] = _to_ist_dt(rec.get('paid_at'))
+        rec['updated_at'] = _to_ist_dt(rec.get('updated_at'))
 
         is_paid = bool(rec.get('is_paid_spec'))
         pay_raw = (rec.get('payment_status') or '').strip()
@@ -228,6 +305,10 @@ def _fetch_orders_snapshot(start_date=None, end_date=None):
         else:
             current_status = 'Checkout Pending'
 
+        item_meta = item_counts_map.get(oid) or {'products_count': 0, 'total_qty': 0}
+        trk_meta = tracks_map.get(oid) or {}
+        settle_meta = settlements_map.get(oid) or {}
+
         rec['is_paid'] = is_paid
         rec['payment_bucket'] = payment_bucket
         rec['payment_label'] = payment_label
@@ -237,6 +318,14 @@ def _fetch_orders_snapshot(start_date=None, end_date=None):
         rec['grandtotal_float'] = _to_float(rec.get('grandtotal'), 0.0)
         rec['netamount_float'] = _to_float(rec.get('netamount'), 0.0)
         rec['taxamount_float'] = _to_float(rec.get('taxamount'), 0.0)
+        rec['products_count'] = item_meta['products_count']
+        rec['total_qty'] = item_meta['total_qty']
+        rec['lr_no'] = trk_meta.get('lrno') or ''
+        rec['seller_invoice_no'] = trk_meta.get('invoiceno') or ''
+        rec['transporter_name'] = trk_meta.get('transname') or ''
+        rec['settlement_status'] = settle_meta.get('settlement_status') or ''
+        rec['settlement_ref'] = settle_meta.get('settlement_ref') or ''
+        rec['net_seller_payable'] = settle_meta.get('net_seller_payable', 0.0)
         items.append(rec)
 
     return items

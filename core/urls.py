@@ -64,7 +64,10 @@ urlpatterns = [
     
     # Order Routes
     path('orders/', views.order_list, name='order_list'),
+    path('orders/logs/export/', views.export_all_order_logs_csv, name='export_all_order_logs_csv'),
     path('orders/<int:order_id>/', views.order_detail, name='order_detail'),
+    path('orders/<int:order_id>/logs/export/', views.export_single_order_logs, name='export_single_order_logs'),
+    path('orders/<int:order_id>/logs/event/', views.record_order_ui_event, name='record_order_ui_event'),
     path('products/', views.product_list, name='product_list'),
     path('products/<int:product_id>/', views.product_detail, name='product_detail'),
     path('products/process-images-start/', views.trigger_product_images_sync, name='trigger_product_images_sync'),

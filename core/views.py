@@ -31,7 +31,7 @@ from hostinger_data.models import (
 )
 
 # Import Invoice Utils & Models
-from .models import Invoice, InvoiceItem, Order, OrderItem, Transaction, Attendance, Break, CallLog, CustomerActivityLog, LeaveRequest, EmployeeProfile, MissedPunchOutRecord, Holiday
+from .models import Invoice, InvoiceItem, Order, OrderItem, OrderActivityLog, Transaction, Attendance, Break, CallLog, CustomerActivityLog, LeaveRequest, EmployeeProfile, MissedPunchOutRecord, Holiday
 from .invoice_utils import calculate_gst_values, get_next_invoice_number
 
 from datetime import datetime, timedelta
@@ -2046,131 +2046,234 @@ def product_detail(request, product_id):
 
 @login_required
 def order_detail(request, order_id):
-    """Detailed view of a specific order from Hostinger."""
-    order = get_object_or_404(Orders, pk=order_id)
-    
-    # Get related data from Hostinger
-    order_details = Orderdetail.objects.filter(order_id=order_id)
-    
-    # Prefix for images
-    IMAGE_PREFIX = "https://portal.apnifactory.co.in/storage/app/public/"
-
-    # Parse attributes and fetch product details for each order item
-    for item in order_details:
-        # Parse attributes
-        if item.attribute:
-            try:
-                item.parsed_attributes = json.loads(item.attribute)
-            except (json.JSONDecodeError, TypeError):
-                item.parsed_attributes = None
-        else:
-            item.parsed_attributes = None
-            
-        # Fetch detailed product info
-        try:
-            product = Products.objects.filter(id=item.product_id).first()
-            if product:
-                item.product_obj = product
-                item.product_image = f"{IMAGE_PREFIX}{product.image}" if product.image else None
-                item.brand_obj = Brands.objects.filter(id=product.brand_id).first()
-                item.category_obj = Categories.objects.filter(id=product.category_id).first()
-                
-                # Fetch Vendor/Brand Owner info
-                vendor_user = HostingerUser.objects.filter(id=product.user_id).first()
-                vendor_company = Companies.objects.filter(user_id=product.user_id).first()
-                item.vendor_info = {
-                    'name': vendor_user.name if vendor_user else "Unknown Vendor",
-                    'company': vendor_company.name if vendor_company else None,
-                    'mobile': vendor_company.mobile if vendor_company else None,
-                }
-        except Exception:
-            item.product_obj = None
-            item.product_image = None
-            item.brand_obj = None
-            item.category_obj = None
-
-    from core.services.hostinger_utils import fetch_order_tracks_safe
-    from hostinger_data.models import Customers as HostingerCustomer, Transections, SellerSettlements, SellerFulfilments
-    order_tracks = fetch_order_tracks_safe(order_id)
-    order_statuses = _safe_hostinger_query(
-        lambda: list(OrderStatus.objects.filter(Q(order_id=order_id) | Q(order_no=order.orderno)).order_by('-id')),
-        [],
-    )
-    order_txns = _safe_hostinger_query(
-        lambda: list(Transections.objects.filter(Q(order_id=order_id) | Q(order_no=order.orderno)).order_by('-id')),
-        [],
-    )
-    order_settlement = _safe_hostinger_query(
-        lambda: SellerSettlements.objects.filter(order_id=order_id).first(),
-        None,
-    )
-    order_fulfilment = _safe_hostinger_query(
-        lambda: SellerFulfilments.objects.filter(order_id=order_id).first(),
-        None,
+    """Detailed view of a specific order from Hostinger with full variants, settlement, tracking, and logs."""
+    from core.services.order_detail_service import (
+        get_client_ip,
+        get_order_detail_payload,
+        record_order_activity_log,
     )
 
-    # Buyer (customer_id) vs Seller Owner (user_id)
-    buyer_customer = _safe_hostinger_query(
-        lambda: HostingerCustomer.objects.filter(pk=order.customer_id).first(),
-        None,
+    if request.method == 'POST':
+        payload = get_order_detail_payload(order_id)
+        order = payload['order']
+        action = request.POST.get('action', '').strip()
+
+        if action == 'add_order_log':
+            event_type = request.POST.get('event_type', 'note_added').strip()
+            allowed_events = {'note_added', 'call_followup', 'status_updated', 'log_generated'}
+            if event_type not in allowed_events:
+                event_type = 'note_added'
+            title = request.POST.get('title', '').strip() or dict(
+                OrderActivityLog.EVENT_CHOICES
+            ).get(event_type, 'CRM Order Log')
+            details = request.POST.get('details', '').strip()
+            if not details:
+                messages.error(request, "Please enter log notes/details before submitting.")
+            else:
+                record_order_activity_log(
+                    order_id=order.id,
+                    orderno=order.orderno,
+                    event_type=event_type,
+                    title=title,
+                    details=details,
+                    user=request.user,
+                    metadata={'source': 'order_detail_panel'},
+                    ip_address=get_client_ip(request),
+                    throttle_view_minutes=0,
+                )
+                messages.success(request, "Order activity log saved successfully.")
+        elif action == 'generate_audit_snapshot':
+            summary_details = (
+                f"Generated full audit snapshot: Status={payload['display_status']} | "
+                f"Payment={'PAID' if payload['is_paid'] else payload['payment_bucket'].upper()} | "
+                f"Grand Total=₹{payload['order'].grandtotal:.2f} | "
+                f"Items={payload['items_count']} ({payload['total_qty']} qty) | "
+                f"Unified Events={len(payload['unified_logs'])}"
+            )
+            record_order_activity_log(
+                order_id=order.id,
+                orderno=order.orderno,
+                event_type='log_generated',
+                title='Generated Order Audit Log Snapshot',
+                details=summary_details,
+                user=request.user,
+                metadata={
+                    'display_status': payload['display_status'],
+                    'is_paid': payload['is_paid'],
+                    'items_count': payload['items_count'],
+                    'total_qty': payload['total_qty'],
+                    'unified_events_count': len(payload['unified_logs']),
+                },
+                ip_address=get_client_ip(request),
+                throttle_view_minutes=0,
+            )
+            messages.success(request, "Order audit log snapshot generated and recorded.")
+        return redirect('order_detail', order_id=order_id)
+
+    payload = get_order_detail_payload(order_id)
+    order = payload['order']
+    new_log = record_order_activity_log(
+        order_id=order.id,
+        orderno=order.orderno,
+        event_type='viewed',
+        title=f"Viewed Order #{order.orderno}",
+        details=f"Inspected order details (Status: {payload['display_status']}, Total: ₹{float(order.grandtotal or 0):.2f})",
+        user=request.user,
+        ip_address=get_client_ip(request),
+        throttle_view_minutes=15,
     )
-    h_user = _safe_hostinger_query(lambda: HostingerUser.objects.filter(pk=order.user_id).first(), None)
-    h_company = _safe_hostinger_query(lambda: AppCompanies.objects.filter(user_id=order.user_id).first(), None)
+    if new_log:
+        from core.services.order_detail_service import format_ist_str, to_ist_datetime
+        dt = to_ist_datetime(new_log.created_at)
+        payload['crm_logs'] = list(OrderActivityLog.objects.filter(hostinger_order_id=order_id).order_by('-created_at', '-id')[:100])
+        payload['unified_logs'].insert(0, {
+            'timestamp': dt,
+            'timestamp_str': format_ist_str(dt),
+            'sort_key': dt.timestamp() if dt else 0.0,
+            'category': 'CRM AUDIT',
+            'badge_color': 'dark',
+            'icon': 'fa-clipboard-check',
+            'title': new_log.title,
+            'message': new_log.details,
+            'actor': f"{new_log.actor_name} ({new_log.actor_role})",
+            'ref': new_log.get_event_type_display(),
+            'raw_meta': new_log.metadata,
+        })
+    payload['can_admin_edit'] = is_admin(request.user)
+    payload['can_view_commission'] = is_admin(request.user) or is_manager(request.user)
+    return render(request, 'core/order_detail.html', payload)
 
-    latest_status = order_statuses[0] if order_statuses else None
-    latest_track = order_tracks[0] if order_tracks else None
-    latest_txn = order_txns[0] if order_txns else None
-    
-    # Calculate totals if not present
-    total_qty = 0
-    for item in order_details:
-        if item.parsed_attributes:
-            for attr in item.parsed_attributes:
-                total_qty += int(attr.get('qty', 0))
-    
-    # Parse address JSON
-    address_data = {}
-    if order.address:
-        try:
-            address_data = json.loads(order.address)
-        except (json.JSONDecodeError, TypeError):
-            address_data = None
-    
-    # Parse tax details JSON
-    tax_details = []
-    if order.taxdetail:
-        try:
-            tax_details = json.loads(order.taxdetail)
-        except (json.JSONDecodeError, TypeError):
-            tax_details = None
 
-    # Financials
-    items_count = order_details.count()
-    
-    context = {
-        'order': order,
-        'order_details': order_details,
-        'order_tracks': order_tracks,
-        'order_statuses': order_statuses,
-        'latest_status': latest_status,
-        'latest_track': latest_track,
-        'latest_txn': latest_txn,
-        'order_txns': order_txns,
-        'order_settlement': order_settlement,
-        'order_fulfilment': order_fulfilment,
-        'buyer_customer': buyer_customer,
-        'h_user': h_user,
-        'h_company': h_company,
-        'address_data': address_data,
-        'tax_details': tax_details,
-        'items_count': items_count,
-        'total_qty': total_qty,
-        'total_net': order.netamount,
-        'total_tax': order.taxamount,
-        'grand_total': order.grandtotal,
-    }
-    
-    return render(request, 'core/order_detail.html', context)
+@login_required
+def record_order_ui_event(request, order_id):
+    """Record client-triggered Print Invoice / Share Order UI audit events."""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'POST required'}, status=405)
+    from core.services.order_detail_service import get_client_ip, get_order_detail_payload, record_order_activity_log
+
+    payload = get_order_detail_payload(order_id)
+    order = payload['order']
+    ev_type = request.POST.get('event_type', 'shared').strip()
+    if ev_type not in ('invoice_printed', 'shared'):
+        ev_type = 'shared'
+    title = 'Printed Order Summary / Receipt' if ev_type == 'invoice_printed' else 'Shared / Copied Order Details'
+    details = request.POST.get('details', '').strip() or f"{title} for #{order.orderno}"
+    log_obj = record_order_activity_log(
+        order_id=order.id,
+        orderno=order.orderno,
+        event_type=ev_type,
+        title=title,
+        details=details,
+        user=request.user,
+        ip_address=get_client_ip(request),
+        throttle_view_minutes=0,
+    )
+    return JsonResponse({
+        'status': 'success',
+        'log_id': log_obj.id if log_obj else None,
+        'title': title,
+    })
+
+
+@login_required
+def export_single_order_logs(request, order_id):
+    """Export unified chronological logs for one order as CSV or JSON and log the export."""
+    import csv
+    from core.services.order_detail_service import (
+        format_ist_str,
+        get_client_ip,
+        get_order_detail_payload,
+        record_order_activity_log,
+    )
+
+    payload = get_order_detail_payload(order_id)
+    order = payload['order']
+    fmt = request.GET.get('format', 'csv').strip().lower()
+
+    record_order_activity_log(
+        order_id=order.id,
+        orderno=order.orderno,
+        event_type='exported',
+        title=f"Exported Order Logs ({fmt.upper()})",
+        details=f"Downloaded {len(payload['unified_logs'])} chronological log entries for #{order.orderno}.",
+        user=request.user,
+        metadata={'format': fmt, 'entries': len(payload['unified_logs'])},
+        ip_address=get_client_ip(request),
+        throttle_view_minutes=0,
+    )
+
+    # Refresh unified logs after adding export log
+    payload = get_order_detail_payload(order_id)
+
+    if fmt == 'json':
+        serializable = [
+            {
+                'timestamp_ist': ev['timestamp_str'],
+                'category': ev['category'],
+                'title': ev['title'],
+                'message': ev['message'],
+                'actor': ev['actor'],
+                'ref': ev['ref'],
+            }
+            for ev in payload['unified_logs']
+        ]
+        response = HttpResponse(
+            json.dumps({
+                'order_id': order.id,
+                'orderno': order.orderno,
+                'exported_at_ist': format_ist_str(timezone.now()),
+                'display_status': payload['display_status'],
+                'grandtotal': float(order.grandtotal or 0),
+                'logs': serializable,
+            }, indent=2, ensure_ascii=False),
+            content_type='application/json; charset=utf-8',
+        )
+        response['Content-Disposition'] = f'attachment; filename="order_{order.orderno}_logs.json"'
+        return response
+
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="order_{order.orderno}_logs.csv"'
+    writer = csv.writer(response)
+    writer.writerow(['Order No', 'Order DB ID', 'Timestamp (IST)', 'Category', 'Title', 'Details', 'Actor', 'Reference'])
+    for ev in payload['unified_logs']:
+        writer.writerow([
+            order.orderno,
+            order.id,
+            ev['timestamp_str'],
+            ev['category'],
+            ev['title'],
+            ev['message'],
+            ev['actor'],
+            ev['ref'],
+        ])
+    return response
+
+
+@login_required
+def export_all_order_logs_csv(request):
+    """Export CRM OrderActivityLog audit trail across orders as CSV."""
+    import csv
+    from core.services.order_detail_service import format_ist_str
+
+    logs_qs = OrderActivityLog.objects.select_related('actor').order_by('-created_at', '-id')[:1000]
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = 'attachment; filename="crm_order_activity_logs.csv"'
+    writer = csv.writer(response)
+    writer.writerow(['Log ID', 'Order No', 'Order DB ID', 'Event Type', 'Title', 'Details', 'Actor Name', 'Actor Role', 'IP Address', 'Created At (IST)'])
+    for row in logs_qs:
+        writer.writerow([
+            row.id,
+            row.orderno,
+            row.hostinger_order_id,
+            row.get_event_type_display(),
+            row.title,
+            row.details,
+            row.actor_name,
+            row.actor_role,
+            row.ip_address or '',
+            format_ist_str(row.created_at),
+        ])
+    return response
 
 
 # ==========================================

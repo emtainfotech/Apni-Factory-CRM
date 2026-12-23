@@ -5,93 +5,136 @@
 <div class="mb-9">
     <!-- Top Action Bar -->
     <div class="row g-3 mb-4 align-items-center justify-content-between">
-        <div class="col-auto">
+        <div class="col">
             <div class="d-flex align-items-center">
                 <a href="{% url 'order_list' %}" class="btn btn-phoenix-secondary btn-sm me-3">
-                    <i class="fas fa-arrow-left me-1"></i>Back
+                    <i class="fas fa-arrow-left me-1"></i>Back to Orders
                 </a>
                 <div>
-                    <h2 class="mb-0">Order: {{ order.orderno }}</h2>
-                    <p class="text-body-tertiary mb-0">Placed on {{ order.created_at|date:"d M Y, H:i" }}</p>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <h2 class="mb-0">Order: #{{ order.orderno }}</h2>
+                        <span class="badge badge-phoenix badge-phoenix-secondary fs-10">DB ID #{{ order.id }}</span>
+                        {% if order.parent_order_id %}
+                        <span class="badge badge-phoenix badge-phoenix-info fs-10">Parent #{{ order.parent_order_id }}</span>
+                        {% endif %}
+                    </div>
+                    <p class="text-body-tertiary mb-0 fs-9">
+                        Placed on <strong>{{ order_created_ist|date:"d M Y, h:i A" }} IST</strong>
+                        {% if buyer_customer %}&bull; Buyer: <strong>{{ buyer_customer.name }}</strong> (#{{ buyer_customer.id }}){% endif %}
+                        {% if h_company %}&bull; Factory: <strong>{{ h_company.name }}</strong>{% endif %}
+                    </p>
                 </div>
             </div>
         </div>
-        <div class="col-auto">
-            <div class="d-flex gap-2">
-                <button class="btn btn-phoenix-primary btn-sm" onclick="window.print()">
-                    <i class="fas fa-print me-1"></i>Print Invoice
+        <div class="col-auto d-print-none">
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-phoenix-primary btn-sm" onclick="handlePrintOrder({{ order.id }})">
+                    <i class="fas fa-print me-1"></i>Print Summary
                 </button>
-                <button class="btn btn-primary btn-sm">
+                <button type="button" class="btn btn-primary btn-sm" onclick="handleShareOrder({{ order.id }})">
                     <i class="fas fa-share-alt me-1"></i>Share Details
                 </button>
+                <a href="{% url 'export_single_order_logs' order.id %}?format=csv" class="btn btn-phoenix-secondary btn-sm" title="Download full order timeline & CRM logs as CSV">
+                    <i class="fas fa-file-csv me-1"></i>Export Logs (CSV)
+                </a>
+                <a href="{% url 'export_single_order_logs' order.id %}?format=json" class="btn btn-phoenix-secondary btn-sm" title="Download logs as JSON">
+                    <i class="fas fa-code me-1"></i>JSON Logs
+                </a>
             </div>
         </div>
     </div>
 
-    <!-- Status Banner -->
+    <!-- Status Banner + 4-Stage Pipeline Tracker -->
     <div class="card shadow-sm border-0 mb-4 overflow-hidden">
         <div class="card-body p-0">
             <div class="row g-0">
-                <div class="col-12 col-md-auto bg-{% if 'success' in latest_status.status|lower or 'delivered' in latest_status.status|lower %}success{% elif 'cancel' in latest_status.status|lower %}danger{% else %}info{% endif %}-subtle px-4 py-3 d-flex align-items-center">
+                <div class="col-12 col-md-auto bg-{% if pipeline_bucket == 'delivered' %}success{% elif pipeline_bucket == 'cancelled' or payment_bucket == 'failed' %}danger{% elif pipeline_bucket == 'received' or payment_bucket == 'pending' %}warning{% else %}info{% endif %}-subtle px-4 py-3 d-flex align-items-center">
                     <div class="d-flex align-items-center">
-                        <div class="icon-circle bg-{% if 'success' in latest_status.status|lower or 'delivered' in latest_status.status|lower %}success{% elif 'cancel' in latest_status.status|lower %}danger{% else %}info{% endif %} text-white me-3">
-                            <i class="fas fa-{% if 'success' in latest_status.status|lower or 'delivered' in latest_status.status|lower %}check{% elif 'cancel' in latest_status.status|lower %}times{% else %}info-circle{% endif %}"></i>
+                        <div class="icon-circle bg-{% if pipeline_bucket == 'delivered' %}success{% elif pipeline_bucket == 'cancelled' or payment_bucket == 'failed' %}danger{% elif pipeline_bucket == 'received' or payment_bucket == 'pending' %}warning{% else %}info{% endif %} text-white me-3">
+                            <i class="fas fa-{% if pipeline_bucket == 'delivered' %}check{% elif pipeline_bucket == 'cancelled' or payment_bucket == 'failed' %}times{% elif pipeline_bucket == 'dispatched' %}truck{% else %}info-circle{% endif %}"></i>
                         </div>
                         <div>
                             <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Current Status</div>
-                            <h4 class="mb-0 text-{% if 'success' in latest_status.status|lower or 'delivered' in latest_status.status|lower %}success{% elif 'cancel' in latest_status.status|lower %}danger{% else %}info{% endif %} fw-bolder">
-                                {{ latest_status.status|default:"Pending" }}
+                            <h4 class="mb-0 text-{% if pipeline_bucket == 'delivered' %}success{% elif pipeline_bucket == 'cancelled' or payment_bucket == 'failed' %}danger{% elif pipeline_bucket == 'received' or payment_bucket == 'pending' %}warning{% else %}info{% endif %} fw-bolder">
+                                {{ display_status }}
                             </h4>
                         </div>
                     </div>
                 </div>
                 <div class="col flex-grow-1 px-4 py-3 bg-body-tertiary border-start border-translucent">
-                    <div class="row h-100 align-items-center">
+                    <div class="row h-100 align-items-center g-3">
                         <div class="col">
                             <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Latest Update</div>
-                            <p class="mb-0 text-body-highlight fw-semibold">{{ latest_status.msg|default:"Order is being processed" }}</p>
+                            <p class="mb-0 text-body-highlight fw-semibold">{{ latest_update_msg }}</p>
                         </div>
-                        <div class="col-auto border-start border-translucent ps-4">
+                        <div class="col-auto border-start border-translucent ps-3">
                             <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Payment Status</div>
-                            <span class="badge badge-phoenix badge-phoenix-{% if order.payment_status|lower == 'paid' or order.payment_status|lower == 'success' or order.payment_status|lower == 'completed' %}success{% elif order.payment_status|lower == 'failed' %}danger{% else %}warning{% endif %} fs-10">
-                                {{ order.payment_status|default:latest_txn.status|default:"Pending" }}
+                            <span class="badge badge-phoenix badge-phoenix-{% if is_paid %}success{% elif payment_bucket == 'failed' %}danger{% elif payment_bucket == 'cancelled' %}secondary{% else %}warning{% endif %} fs-10">
+                                {% if is_paid %}PAID ({{ order.payment_status|default:"success"|upper }}){% else %}{{ order.payment_status|default:"Pending"|upper }}{% endif %}
                             </span>
-                            {% if order.paid_at %}
-                            <div class="fs-11 text-body-tertiary mt-1">{{ order.paid_at|date:"d M Y, H:i" }}</div>
+                            {% if order_paid_ist %}
+                            <div class="fs-11 text-body-tertiary mt-1">{{ order_paid_ist|date:"d M Y, h:i A" }} IST</div>
                             {% endif %}
                         </div>
                         {% if latest_track %}
-                        <div class="col-auto border-start border-translucent ps-4">
-                            <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Tracking</div>
-                            <p class="mb-0 fw-bold text-primary">{{ latest_track.lrno|default:latest_track.transname|default:"Updated" }}</p>
+                        <div class="col-auto border-start border-translucent ps-3">
+                            <div class="fs-10 fw-bold text-uppercase text-body-tertiary">LR / Invoice No</div>
+                            <div class="fw-bold text-primary fs-9">LR: {{ latest_track.lrno|default:"-" }}</div>
+                            {% if latest_track.invoiceno %}
+                            <div class="fs-11 text-body-secondary">Inv: {{ latest_track.invoiceno }}</div>
+                            {% endif %}
                         </div>
                         {% endif %}
                     </div>
                 </div>
             </div>
+            {% if is_paid and pipeline_bucket != 'cancelled' and pipeline_bucket != 'returned' %}
+            <div class="px-4 py-3 bg-body-emphasis border-top border-translucent">
+                <div class="row g-2 text-center">
+                    {% for step in pipeline_steps %}
+                    <div class="col-6 col-md-3">
+                        <div class="p-2 rounded border {% if step.done %}border-success bg-success-subtle{% else %}border-translucent bg-body-subtle{% endif %}">
+                            <div class="fs-10 fw-bold {% if step.done %}text-success{% else %}text-body-tertiary{% endif %}">
+                                <i class="fas fa-{% if step.done %}check-circle{% else %}circle{% endif %} me-1"></i>{{ step.label }}
+                            </div>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
         </div>
     </div>
 
     <div class="row g-4">
         <!-- Main Content (Left) -->
         <div class="col-12 col-xl-8">
-            <!-- Products List -->
+            <!-- Products List with Accurate Sums & Variant Breakdown -->
             <div class="card shadow-sm border-0 mb-4">
                 <div class="card-header bg-body-tertiary py-3">
-                    <div class="d-flex align-items-center justify-content-between">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
                         <h5 class="mb-0"><i class="fas fa-shopping-bag me-2 text-primary"></i>Items in Order ({{ items_count }})</h5>
-                        <span class="badge badge-phoenix badge-phoenix-primary">{{ total_qty }} Total Items</span>
+                        <div class="d-flex gap-2">
+                            <span class="badge badge-phoenix badge-phoenix-primary">{{ total_qty }} Total Qty</span>
+                            <span class="badge badge-phoenix badge-phoenix-success">Items Total: ₹{{ items_totals.items_subtotal|floatformat:2 }}</span>
+                        </div>
                     </div>
                 </div>
                 <div class="card-body p-0">
-                    {% for item in order_details %}
+                    {% for item in order_items %}
                     <div class="p-4 {% if not forloop.last %}border-bottom border-translucent{% endif %}">
-                        <div class="row g-3">
+                        <div class="row g-3 align-items-start">
                             <div class="col-auto">
-                                {% if item.product_image %}
-                                <div class="avatar avatar-4xl">
-                                    <img class="rounded border border-translucent" src="{{ item.product_image }}" alt="{{ item.productname }}" style="object-fit: cover;" onerror="this.src='https://placehold.co/150x150?text=No+Image'"/>
-                                </div>
+                                {% if item.product_exists %}
+                                <a href="{% url 'product_detail' item.product_id %}" class="avatar avatar-4xl d-block text-decoration-none">
+                                    {% if item.product_image %}
+                                    <img class="rounded border border-translucent bg-white" src="{{ item.product_image }}" alt="{{ item.productname }}" style="object-fit: contain;" onerror="this.src='{{ item.original_image|default:'https://placehold.co/150x150?text=No+Image' }}'"/>
+                                    {% else %}
+                                    <div class="avatar-name rounded border border-translucent bg-primary-subtle text-primary fs-5 fw-bold">
+                                        <span>{{ item.productname|slice:":1" }}</span>
+                                    </div>
+                                    {% endif %}
+                                </a>
                                 {% else %}
                                 <div class="avatar avatar-4xl">
                                     <div class="avatar-name rounded border border-translucent bg-primary-subtle text-primary fs-5 fw-bold">
@@ -101,69 +144,87 @@
                                 {% endif %}
                             </div>
                             <div class="col">
-                                <div class="d-flex justify-content-between align-items-start">
+                                <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
                                     <div>
+                                        {% if item.product_exists %}
+                                        <a href="{% url 'product_detail' item.product_id %}" class="h5 text-primary text-decoration-none mb-1 d-block">
+                                            {{ item.productname }}
+                                        </a>
+                                        {% else %}
                                         <h5 class="text-primary mb-1">{{ item.productname }}</h5>
-                                        <div class="d-flex gap-2 mb-2">
-                                            <span class="badge badge-phoenix badge-phoenix-info fs-10">ID: #{{ item.product_id }}</span>
-                                            <span class="badge badge-phoenix badge-phoenix-secondary fs-10">HSN: {{ item.hsn|default:"N/A" }}</span>
+                                        {% endif %}
+                                        <div class="d-flex flex-wrap gap-1 mt-1">
+                                            <span class="badge badge-phoenix badge-phoenix-info fs-11">Product #{{ item.product_id }}</span>
+                                            <span class="badge badge-phoenix badge-phoenix-secondary fs-11">HSN: {{ item.hsn }}</span>
+                                            {% if item.brand_name %}<span class="badge badge-phoenix badge-phoenix-primary fs-11">{{ item.brand_name }}</span>{% endif %}
+                                            {% if item.category_name %}<span class="badge badge-phoenix badge-phoenix-secondary fs-11">{{ item.category_name }}</span>{% endif %}
                                         </div>
                                     </div>
                                     <div class="text-end">
-                                        <div class="fs-10 text-body-tertiary fw-bold text-uppercase">Subtotal</div>
-                                        {% with item.parsed_attributes|first as first_attr %}
-                                        <h4 class="mb-0 text-success">₹{{ first_attr.totalprice|floatformat:2|default:"0.00" }}</h4>
-                                        {% endwith %}
+                                        <div class="fs-10 text-body-tertiary fw-bold text-uppercase">Product Total ({{ item.item_total_qty }} Qty)</div>
+                                        <h4 class="mb-0 text-success fw-bolder">₹{{ item.item_total_amount|floatformat:2 }}</h4>
+                                        {% if item.item_tax_total > 0 %}
+                                        <div class="fs-11 text-body-tertiary">Incl. Tax: ₹{{ item.item_tax_total|floatformat:2 }}</div>
+                                        {% endif %}
                                     </div>
                                 </div>
 
-                                <div class="row mt-3 g-3">
-                                    <!-- Attributes -->
-                                    <div class="col-12 col-md-7">
-                                        <div class="bg-body-tertiary p-3 rounded-3 border border-translucent">
-                                            <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3 border-bottom border-translucent pb-2">Product Configurations</h6>
-                                            {% if item.parsed_attributes %}
-                                                {% for attr in item.parsed_attributes %}
-                                                <div class="row g-2 mb-2">
-                                                    <div class="col-4">
-                                                        <div class="fs-11 text-body-tertiary">Color/Shade</div>
-                                                        <div class="fw-bold fs-10 text-body-emphasis">{{ attr.color|default:"Default" }}</div>
-                                                    </div>
-                                                    <div class="col-4">
-                                                        <div class="fs-11 text-body-tertiary">Packing</div>
-                                                        <div class="fw-bold fs-10 text-body-emphasis">{{ attr.boxpacking|default:"Standard" }}</div>
-                                                    </div>
-                                                    <div class="col-4">
-                                                        <div class="fs-11 text-body-tertiary">Quantity</div>
-                                                        <div class="fw-bold fs-10 text-primary">{{ attr.qty|default:"0" }} Pcs</div>
-                                                    </div>
-                                                </div>
-                                                {% endfor %}
-                                            {% else %}
-                                                <p class="mb-0 fs-10 italic text-body-tertiary">No specific configurations available.</p>
-                                            {% endif %}
-                                        </div>
-                                    </div>
-                                    <!-- Vendor Info -->
-                                    <div class="col-12 col-md-5">
-                                        <div class="bg-white p-3 rounded-3 border border-translucent h-100">
-                                            <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3 border-bottom border-translucent pb-2">Fulfillment Source</h6>
-                                            <div class="d-flex align-items-center">
-                                                <div class="icon-circle-sm bg-info-subtle text-info me-2"><i class="fas fa-store"></i></div>
-                                                <div>
-                                                    <div class="fw-bold fs-10 text-body-emphasis">{{ item.vendor_info.name }}</div>
-                                                    <div class="fs-11 text-body-tertiary">{{ item.vendor_info.company|default:"Direct Factory" }}</div>
-                                                </div>
-                                            </div>
-                                            {% if item.vendor_info.mobile %}
-                                            <div class="mt-2">
-                                                <a href="tel:{{ item.vendor_info.mobile }}" class="btn btn-link p-0 fs-10 text-decoration-none">
-                                                    <i class="fas fa-phone-alt me-1"></i>{{ item.vendor_info.mobile }}
-                                                </a>
-                                            </div>
-                                            {% endif %}
-                                        </div>
-                                    </div>
+                                <!-- Full Variant Configuration Table -->
+                                <div class="table-responsive rounded border border-translucent bg-body-subtle mt-2">
+                                    <table class="table table-sm fs-10 mb-0 align-middle">
+                                        <thead class="bg-body-tertiary">
+                                            <tr>
+                                                <th class="ps-3 py-2">Shade / Color</th>
+                                                <th class="py-2">Pack Size</th>
+                                                <th class="text-end py-2">Rate</th>
+                                                <th class="text-center py-2">Qty</th>
+                                                <th class="text-end py-2">Disc</th>
+                                                <th class="text-end py-2">Tax</th>
+                                                <th class="text-end pe-3 py-2">Line Total</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for v in item.variants %}
+                                            <tr>
+                                                <td class="ps-3 fw-semibold text-body-emphasis">
+                                                    <span class="d-inline-flex align-items-center gap-1">
+                                                        {% if v.shade_hex %}
+                                                        <span style="width: 11px; height: 11px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.25); background-color: {{ v.shade_hex }}; display: inline-block;"></span>
+                                                        {% endif %}
+                                                        <span>{{ v.color }}</span>
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="fw-semibold">{{ v.boxpacking }}</span>
+                                                    {% if v.box_pcs > 0 %}<small class="text-body-tertiary">({{ v.box_pcs }} pcs/box)</small>{% endif %}
+                                                </td>
+                                                <td class="text-end">₹{{ v.unit_price|floatformat:2 }}</td>
+                                                <td class="text-center fw-bold text-primary">{{ v.qty }}</td>
+                                                <td class="text-end text-danger">{% if v.coupon > 0 %}-₹{{ v.coupon|floatformat:2 }}{% else %}—{% endif %}</td>
+                                                <td class="text-end text-body-secondary">
+                                                    {% if v.tax_amount > 0 %}₹{{ v.tax_amount|floatformat:2 }} ({{ v.tax_pct|floatformat:0 }}%){% else %}—{% endif %}
+                                                </td>
+                                                <td class="text-end pe-3 fw-bold text-success">₹{{ v.total_price|floatformat:2 }}</td>
+                                            </tr>
+                                            {% empty %}
+                                            <tr>
+                                                <td colspan="7" class="text-center py-2 text-body-tertiary fst-italic">No variant breakdown recorded.</td>
+                                            </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+
+                                <div class="mt-2 d-flex flex-wrap align-items-center justify-content-between fs-10 text-body-secondary">
+                                    <span>
+                                        <i class="fas fa-store me-1 text-info"></i>Fulfillment: <strong>{{ item.vendor_info.company|default:item.vendor_info.name }}</strong>
+                                        {% if item.vendor_info.city %}({{ item.vendor_info.city }}){% endif %}
+                                    </span>
+                                    {% if item.vendor_info.mobile %}
+                                    <a href="tel:{{ item.vendor_info.mobile }}" class="text-decoration-none">
+                                        <i class="fas fa-phone-alt me-1"></i>{{ item.vendor_info.mobile }}
+                                    </a>
+                                    {% endif %}
                                 </div>
                             </div>
                         </div>
@@ -172,47 +233,50 @@
                 </div>
             </div>
 
-            <!-- Financials & Tax -->
-            <div class="card shadow-sm border-0">
+            <!-- Billing, Coupons & Tax Summary -->
+            <div class="card shadow-sm border-0 mb-4">
                 <div class="card-header bg-body-tertiary py-3">
-                    <h5 class="mb-0"><i class="fas fa-calculator me-2 text-success"></i>Billing & Financial Summary</h5>
+                    <h5 class="mb-0"><i class="fas fa-calculator me-2 text-success"></i>Billing, Coupons &amp; Tax Summary</h5>
                 </div>
                 <div class="card-body">
                     <div class="row g-4">
                         <div class="col-12 col-md-6">
                             <div class="bg-body-tertiary p-4 rounded-3 h-100 border border-translucent">
-                                <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3">Amount Summary</h6>
+                                <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3">Amount Breakdown</h6>
                                 <div class="d-flex justify-content-between mb-2">
-                                    <span class="text-body-highlight">Net Amount (Pre-tax)</span>
+                                    <span class="text-body-highlight">Net Taxable Amount</span>
                                     <span class="fw-bold">₹{{ order.netamount|floatformat:2 }}</span>
                                 </div>
                                 <div class="d-flex justify-content-between mb-2">
-                                    <span class="text-body-highlight">Tax Amount</span>
+                                    <span class="text-body-highlight">Total GST / Tax</span>
                                     <span class="fw-bold">₹{{ order.taxamount|floatformat:2 }}</span>
                                 </div>
                                 <div class="d-flex justify-content-between mb-2">
-                                    <span class="text-danger">Seller Discounts</span>
-                                    <span class="fw-bold text-danger">-₹{{ order.sellercouponamount|floatformat:2 }}</span>
+                                    <span class="text-danger">Seller Discount / Coupon</span>
+                                    <span class="fw-bold text-danger">-₹{{ order.sellercouponamount|default:0|floatformat:2 }}</span>
                                 </div>
-                                <div class="d-flex justify-content-between mb-3">
-                                    <span class="text-info">Admin Coupons</span>
-                                    <span class="fw-bold text-info">-₹{{ order.admincouponamount|floatformat:2 }}</span>
+                                <div class="d-flex justify-content-between mb-2">
+                                    <span class="text-info">Admin / Platform Coupon</span>
+                                    <span class="fw-bold text-info">-₹{{ order.admincouponamount|default:0|floatformat:2 }}</span>
                                 </div>
-                                <div class="d-flex justify-content-between pt-3 border-top border-translucent">
+                                {% if admin_coupon_detail %}
+                                <div class="fs-11 text-body-tertiary mb-2">Coupon Detail: {{ admin_coupon_detail }}</div>
+                                {% endif %}
+                                <div class="d-flex justify-content-between pt-3 mt-2 border-top border-translucent">
                                     <h4 class="mb-0 text-body-emphasis">Grand Total</h4>
                                     <h3 class="mb-0 text-primary fw-bolder">₹{{ order.grandtotal|floatformat:2 }}</h3>
                                 </div>
                             </div>
                         </div>
                         <div class="col-12 col-md-6">
-                            <div class="bg-white p-4 rounded-3 h-100 border border-translucent">
-                                <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3">Tax Breakdown</h6>
+                            <div class="bg-body-emphasis p-4 rounded-3 h-100 border border-translucent">
+                                <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3">GST Tax Breakdown</h6>
                                 {% if tax_details %}
                                 <div class="table-responsive">
                                     <table class="table table-sm table-borderless fs-10 mb-0">
                                         <thead>
                                             <tr class="text-body-tertiary border-bottom">
-                                                <th class="ps-0">Tax Type</th>
+                                                <th class="ps-0">Tax Component</th>
                                                 <th class="text-center">Rate</th>
                                                 <th class="text-end pe-0">Amount</th>
                                             </tr>
@@ -230,7 +294,7 @@
                                 </div>
                                 {% else %}
                                 <div class="text-center py-4">
-                                    <p class="mb-0 fs-10 text-body-tertiary italic">{{ order.taxdetail|default:"No detailed tax breakdown available." }}</p>
+                                    <p class="mb-0 fs-10 text-body-tertiary fst-italic">{{ order.taxdetail|default:"No detailed tax breakdown available." }}</p>
                                 </div>
                                 {% endif %}
                             </div>
@@ -239,50 +303,305 @@
                 </div>
             </div>
 
-            {% if order_settlement or order_txns %}
-            <!-- Payment Transactions & Seller Settlement Card -->
-            <div class="card shadow-sm border-0 mt-4">
+            <!-- Logistics, Seller Tax Invoice, LR & E-Way Bill Documents -->
+            <div class="card shadow-sm border-0 mb-4">
+                <div class="card-header bg-body-tertiary py-3 d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0"><i class="fas fa-truck-loading me-2 text-primary"></i>Dispatch, Seller Invoice &amp; E-Way Bill Details</h5>
+                    {% if order_fulfilment %}
+                    <span class="badge badge-phoenix badge-phoenix-info fs-11">Fulfilment: {{ order_fulfilment.status|default:"Active"|title }}</span>
+                    {% endif %}
+                </div>
+                <div class="card-body">
+                    {% if order_tracks or order_fulfilment %}
+                    <div class="row g-3 mb-3">
+                        <div class="col-6 col-md-3">
+                            <div class="p-3 rounded border border-translucent bg-body-subtle h-100">
+                                <div class="fs-11 text-uppercase fw-bold text-body-tertiary">Transporter</div>
+                                <div class="fw-bold fs-9 mt-1">{{ dispatch_summary.transporter|default:"—" }}</div>
+                                {% if dispatch_summary.transporter_contact %}
+                                <div class="fs-10 text-primary mt-1">
+                                    <i class="fas fa-phone-alt me-1"></i>{{ dispatch_summary.transporter_contact }}
+                                </div>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-3 rounded border border-translucent bg-body-subtle h-100">
+                                <div class="fs-11 text-uppercase fw-bold text-body-tertiary">L.R. / Bilty Number</div>
+                                <div class="fw-bold text-primary fs-9 mt-1">{{ dispatch_summary.lr_no|default:"—" }}</div>
+                                {% if dispatch_summary.billty_url %}
+                                <a href="{{ dispatch_summary.billty_url }}" target="_blank" class="btn btn-link p-0 fs-11 mt-1">
+                                    <i class="fas fa-paperclip me-1"></i>View Bilty File
+                                </a>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-3 rounded border border-translucent bg-body-subtle h-100">
+                                <div class="fs-11 text-uppercase fw-bold text-body-tertiary">Seller Invoice No</div>
+                                <div class="fw-bold text-body-emphasis fs-9 mt-1">{{ dispatch_summary.seller_invoice_no|default:"Not Uploaded" }}</div>
+                                {% if dispatch_summary.seller_invoice_url %}
+                                <a href="{{ dispatch_summary.seller_invoice_url }}" target="_blank" class="btn btn-link p-0 fs-11 mt-1">
+                                    <i class="fas fa-file-pdf me-1"></i>View Seller Invoice
+                                </a>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-3 rounded border border-translucent bg-body-subtle h-100">
+                                <div class="fs-11 text-uppercase fw-bold text-body-tertiary">E-Way Bill No</div>
+                                <div class="fw-bold text-body-emphasis fs-9 mt-1">{{ dispatch_summary.ewaybill_no|default:"Optional / N/A" }}</div>
+                                {% if dispatch_summary.ewaybill_url %}
+                                <a href="{{ dispatch_summary.ewaybill_url }}" target="_blank" class="btn btn-link p-0 fs-11 mt-1">
+                                    <i class="fas fa-file-alt me-1"></i>View E-Way Bill
+                                </a>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+                    {% else %}
+                    <p class="mb-0 fs-9 text-body-tertiary fst-italic">No dispatch, L.R., or seller invoice details uploaded yet.</p>
+                    {% endif %}
+
+                    {% if invoice_rows %}
+                    <div class="border-top border-translucent pt-3 mt-3">
+                        <div class="fs-10 fw-bold text-uppercase text-body-tertiary mb-2">Linked Platform / Legal Invoices</div>
+                        <div class="table-responsive">
+                            <table class="table table-sm fs-10 mb-0">
+                                <thead>
+                                    <tr>
+                                        <th>Invoice No</th>
+                                        <th>Type</th>
+                                        <th>Seller Inv Ref</th>
+                                        <th class="text-end">Tax</th>
+                                        <th class="text-end">Total</th>
+                                        <th class="text-center">Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for inv in invoice_rows %}
+                                    <tr>
+                                        <td class="fw-bold">{{ inv.invoice_no }}</td>
+                                        <td>{{ inv.invoice_type }}</td>
+                                        <td>{{ inv.linked_seller_invoice_no|default:"—" }}</td>
+                                        <td class="text-end">₹{{ inv.total_tax_amount|default:0|floatformat:2 }}</td>
+                                        <td class="text-end fw-bold">₹{{ inv.total_amount|default:0|floatformat:2 }}</td>
+                                        <td class="text-center"><span class="badge badge-phoenix badge-phoenix-info fs-11">{{ inv.status }}</span></td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Payment Transactions & 21-Day Seller Settlement Card -->
+            {% if order_settlement or order_txns or wallet_rows %}
+            <div class="card shadow-sm border-0 mb-4">
                 <div class="card-header bg-body-tertiary py-3">
-                    <h5 class="mb-0"><i class="fas fa-credit-card me-2 text-info"></i>Payment Gateway &amp; Settlement Breakdown</h5>
+                    <h5 class="mb-0"><i class="fas fa-credit-card me-2 text-info"></i>Payment Gateway, 21-Day Settlement &amp; Credit Notes</h5>
                 </div>
                 <div class="card-body">
                     <div class="row g-4">
                         {% if order_txns %}
                         <div class="col-12 col-md-6">
-                            <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3">Gateway Transactions (PayU)</h6>
+                            <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3">Gateway Transactions ({{ order_txns|length }})</h6>
                             {% for txn in order_txns %}
                             <div class="p-3 bg-body-tertiary rounded-3 border border-translucent mb-2">
                                 <div class="d-flex justify-content-between align-items-center mb-1">
                                     <span class="fw-bold fs-10">{{ txn.txnid|default:"No TXN ID" }}</span>
                                     <span class="badge badge-phoenix fs-11 badge-phoenix-{% if txn.status|lower == 'success' %}success{% elif txn.status|lower == 'failed' %}danger{% elif txn.status|lower == 'cancelled' %}secondary{% else %}warning{% endif %}">{{ txn.status }}</span>
                                 </div>
-                                <div class="fs-11 text-body-secondary">Method: {{ txn.txnmethod|default:"-" }} &bull; Amount: ₹{{ txn.amount|default:order.grandtotal|floatformat:2 }}</div>
+                                <div class="fs-11 text-body-secondary">
+                                    Method: {{ txn.txnmethod|default:"-" }} &bull; Amount: ₹{{ txn.amount|default:order.grandtotal|floatformat:2 }}
+                                </div>
+                                {% if txn.created_at_ist %}
+                                <div class="fs-11 text-body-tertiary">{{ txn.created_at_ist|date:"d M Y, h:i A" }} IST</div>
+                                {% endif %}
                                 {% if txn.verification_status %}<div class="fs-11 text-body-tertiary">Verification: {{ txn.verification_status }}</div>{% endif %}
                                 {% if txn.failure_reason %}<div class="fs-11 text-danger mt-1">{{ txn.failure_reason }}</div>{% endif %}
                             </div>
                             {% endfor %}
                         </div>
                         {% endif %}
+
                         {% if order_settlement %}
                         <div class="col-12 col-md-6">
-                            <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3">21-Day Seller Settlement ({{ order_settlement.settlement_ref }})</h6>
+                            <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3">
+                                21-Day Seller Settlement ({{ order_settlement.settlement_ref }})
+                            </h6>
                             <div class="p-3 bg-body-tertiary rounded-3 border border-translucent">
+                                {% if payout_countdown %}
+                                <div class="mb-3">
+                                    <div class="d-flex justify-content-between fs-11 fw-bold mb-1">
+                                        <span>Dispatch-to-Payout Window</span>
+                                        <span class="text-primary">{{ payout_countdown.days_elapsed }} / 21 Days ({{ payout_countdown.days_remaining }}d left)</span>
+                                    </div>
+                                    <div class="progress" style="height: 6px;">
+                                        <div class="progress-bar bg-primary" style="width: {{ payout_countdown.progress_percent }}%;"></div>
+                                    </div>
+                                </div>
+                                {% endif %}
                                 <div class="d-flex justify-content-between fs-10 mb-1"><span>Gross Order Amount</span><span class="fw-bold">₹{{ order_settlement.gross_order_amount|floatformat:2 }}</span></div>
+                                {% if can_view_commission %}
                                 <div class="d-flex justify-content-between fs-10 mb-1"><span>Platform Commission</span><span class="text-danger">-₹{{ order_settlement.commission_amount|floatformat:2 }}</span></div>
+                                {% endif %}
                                 <div class="d-flex justify-content-between fs-10 mb-1"><span>GST on Commission (18%)</span><span class="text-danger">-₹{{ order_settlement.commission_gst_amount|floatformat:2 }}</span></div>
-                                <div class="d-flex justify-content-between fs-10 mb-2"><span>TCS (0.50%)</span><span class="text-danger">-₹{{ order_settlement.tcs_amount|floatformat:2 }}</span></div>
-                                <div class="d-flex justify-content-between pt-2 border-top border-translucent fs-9">
+                                <div class="d-flex justify-content-between fs-10 mb-1"><span>TCS u/s 52 (0.50%)</span><span class="text-danger">-₹{{ order_settlement.tcs_amount|floatformat:2 }}</span></div>
+                                {% if order_settlement.approved_return_deduction > 0 %}
+                                <div class="d-flex justify-content-between fs-10 mb-1"><span>Approved Return Deduction</span><span class="text-danger">-₹{{ order_settlement.approved_return_deduction|floatformat:2 }}</span></div>
+                                {% endif %}
+                                {% if order_settlement.disputed_hold_amount > 0 %}
+                                <div class="d-flex justify-content-between fs-10 mb-1"><span>Disputed Return Hold</span><span class="text-warning">-₹{{ order_settlement.disputed_hold_amount|floatformat:2 }}</span></div>
+                                {% endif %}
+                                <div class="d-flex justify-content-between pt-2 mt-2 border-top border-translucent fs-9">
                                     <span class="fw-bold">Net Seller Payable</span>
                                     <span class="fw-bolder text-success">₹{{ order_settlement.net_seller_payable|floatformat:2 }}</span>
                                 </div>
-                                <div class="mt-2"><span class="badge badge-phoenix badge-phoenix-info fs-11">Status: {{ order_settlement.settlement_status }}</span></div>
+                                <div class="mt-2 d-flex flex-wrap gap-1">
+                                    <span class="badge badge-phoenix badge-phoenix-info fs-11">Status: {{ order_settlement.settlement_status|title }}</span>
+                                    {% if order_settlement.commission_invoice_no %}
+                                    <span class="badge badge-phoenix badge-phoenix-secondary fs-11">Comm Inv: {{ order_settlement.commission_invoice_no }}</span>
+                                    {% endif %}
+                                    {% if order_settlement.payout_reference %}
+                                    <span class="badge badge-phoenix badge-phoenix-success fs-11">UTR: {{ order_settlement.payout_reference }}</span>
+                                    {% endif %}
+                                </div>
                             </div>
                         </div>
                         {% endif %}
                     </div>
+
+                    {% if wallet_rows %}
+                    <div class="mt-3 pt-3 border-top border-translucent">
+                        <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-2">Credit Notes / Wallet Entries</h6>
+                        {% for w in wallet_rows %}
+                        <div class="fs-10 text-body-secondary">
+                            &bull; Value: ₹{{ w.value|default:0|floatformat:2 }} | Credit Created: {{ w.creditcreated|default:"N" }} | {{ w.msg|default:"-" }}
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
                 </div>
             </div>
             {% endif %}
+
+            <!-- Return Requests / RMA Card -->
+            {% if return_requests %}
+            <div class="card shadow-sm border-0 mb-4 border-start border-danger border-3">
+                <div class="card-header bg-body-tertiary py-3">
+                    <h5 class="mb-0 text-danger"><i class="fas fa-undo-alt me-2"></i>Return &amp; Replacement Requests ({{ return_requests|length }})</h5>
+                </div>
+                <div class="card-body">
+                    {% for rma in return_requests %}
+                    <div class="p-3 bg-body-subtle rounded border border-translucent {% if not forloop.last %}mb-2{% endif %}">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <strong>{{ rma.rma_number }}</strong>
+                            <span class="badge badge-phoenix badge-phoenix-danger fs-11">{{ rma.status }}</span>
+                        </div>
+                        <div class="fs-10 text-body-secondary">
+                            Type: {{ rma.return_type|title }} &bull; Reason: {{ rma.reason_code }} &bull; Amount: ₹{{ rma.total_return_amount|default:0|floatformat:2 }}
+                        </div>
+                        {% if rma.buyer_comments %}<div class="fs-10 mt-1 text-body-highlight">{{ rma.buyer_comments }}</div>{% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
+            <!-- ========================================================================= -->
+            <!-- UNIFIED ORDER LOGS & CRM AUDIT LOG GENERATOR                              -->
+            <!-- ========================================================================= -->
+            <div class="card shadow-sm border-0" id="order-activity-logs">
+                <div class="card-header bg-body-tertiary py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div>
+                        <h5 class="mb-0"><i class="fas fa-history me-2 text-primary"></i>Complete Order Activity &amp; Audit Logs ({{ unified_logs|length }})</h5>
+                        <small class="text-body-tertiary">Unified chronological timeline of Order, Gateway, Logistics, Settlement, RMA, and CRM employee actions.</small>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2 d-print-none">
+                        <form method="post" class="d-inline">
+                            {% csrf_token %}
+                            <input type="hidden" name="action" value="generate_audit_snapshot">
+                            <button type="submit" class="btn btn-primary btn-xs rounded-pill px-3">
+                                <i class="fas fa-clipboard-check me-1"></i>Generate Audit Log
+                            </button>
+                        </form>
+                        <a href="{% url 'export_single_order_logs' order.id %}?format=csv" class="btn btn-phoenix-secondary btn-xs">
+                            <i class="fas fa-download me-1"></i>CSV
+                        </a>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <!-- Add CRM Order Follow-Up / Audit Note Form -->
+                    <form method="post" class="p-3 mb-4 rounded-3 bg-body-subtle border border-translucent d-print-none">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="add_order_log">
+                        <div class="fs-10 fw-bold text-uppercase text-body-tertiary mb-2">Add CRM Order Log / Call Follow-Up Note</div>
+                        <div class="row g-2 align-items-end">
+                            <div class="col-md-3">
+                                <label class="form-label fs-11 fw-bold mb-1">Log Type</label>
+                                <select name="event_type" class="form-select form-select-sm">
+                                    <option value="note_added">CRM Note Added</option>
+                                    <option value="call_followup">Call / Buyer Follow-up</option>
+                                    <option value="status_updated">Status / Tracking Note</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fs-11 fw-bold mb-1">Short Title</label>
+                                <input type="text" name="title" class="form-control form-control-sm" placeholder="e.g. Called seller for LR copy">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fs-11 fw-bold mb-1">Details *</label>
+                                <input type="text" name="details" class="form-control form-control-sm" placeholder="Enter remark or action details..." required>
+                            </div>
+                            <div class="col-md-2">
+                                <button type="submit" class="btn btn-phoenix-primary btn-sm w-100">
+                                    <i class="fas fa-plus me-1"></i>Save Log
+                                </button>
+                            </div>
+                        </div>
+                    </form>
+
+                    <!-- Unified Chronological Logs Table -->
+                    <div class="table-responsive">
+                        <table class="table table-sm fs-10 mb-0 align-middle">
+                            <thead class="bg-body-tertiary">
+                                <tr>
+                                    <th class="ps-3 py-2" style="width: 170px;">Timestamp (IST)</th>
+                                    <th class="py-2" style="width: 110px;">Category</th>
+                                    <th class="py-2">Event &amp; Details</th>
+                                    <th class="py-2" style="width: 150px;">Actor</th>
+                                    <th class="pe-3 py-2 text-end" style="width: 120px;">Ref</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for ev in unified_logs %}
+                                <tr>
+                                    <td class="ps-3 text-body-tertiary fw-semibold">{{ ev.timestamp_str }}</td>
+                                    <td>
+                                        <span class="badge badge-phoenix badge-phoenix-{{ ev.badge_color }} fs-11">
+                                            <i class="fas {{ ev.icon }} me-1"></i>{{ ev.category }}
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <div class="fw-bold text-body-emphasis">{{ ev.title }}</div>
+                                        {% if ev.message %}<div class="text-body-secondary">{{ ev.message }}</div>{% endif %}
+                                    </td>
+                                    <td class="text-body-secondary">{{ ev.actor }}</td>
+                                    <td class="pe-3 text-end text-primary fw-semibold">{{ ev.ref|default:"—" }}</td>
+                                </tr>
+                                {% empty %}
+                                <tr>
+                                    <td colspan="5" class="text-center py-4 text-body-tertiary">No logs recorded yet.</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- Sidebar (Right) -->
@@ -295,13 +614,19 @@
                 <div class="card-body">
                     {% if buyer_customer %}
                     <div class="mb-3 pb-3 border-bottom border-translucent">
-                        <div class="fs-10 fw-bold text-uppercase text-info mb-1">Buyer (App Customer #{{ buyer_customer.id }})</div>
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="fs-10 fw-bold text-uppercase text-info">Buyer (Customer #{{ buyer_customer.id }})</span>
+                            {% if can_admin_edit %}
+                            <a href="{% url 'app_customer_detail' buyer_customer.id %}" class="fs-11 text-decoration-none">Open Buyer &rarr;</a>
+                            {% endif %}
+                        </div>
                         <div class="fw-bold text-body-emphasis fs-9">{{ buyer_customer.name }}</div>
                         {% if buyer_customer.mobile %}<div class="fs-10 text-body-secondary"><i class="fas fa-phone me-1"></i>{{ buyer_customer.mobile }}</div>{% endif %}
                         {% if buyer_customer.email %}<div class="fs-10 text-body-secondary"><i class="fas fa-envelope me-1"></i>{{ buyer_customer.email }}</div>{% endif %}
-                        {% if buyer_customer.gstorpan %}<div class="fs-11 text-body-tertiary mt-1">GST/PAN: {{ buyer_customer.gstorpan }}</div>{% endif %}
+                        {% if buyer_customer.gstorpan %}<div class="fs-11 text-body-tertiary mt-1">GST/PAN: <strong>{{ buyer_customer.gstorpan }}</strong></div>{% endif %}
                     </div>
                     {% endif %}
+
                     <div class="d-flex align-items-center mb-3">
                         <div class="avatar avatar-2xl me-3">
                             <div class="avatar-name rounded-circle bg-primary-subtle text-primary fs-7 fw-bold">
@@ -315,15 +640,23 @@
                         </div>
                     </div>
                     <div class="space-y-3">
+                        {% if h_user.email %}
                         <div class="d-flex align-items-center">
                             <div class="icon-circle-xs bg-body-tertiary text-primary me-2"><i class="fas fa-envelope"></i></div>
                             <div class="fs-9 text-body-highlight">{{ h_user.email }}</div>
                         </div>
+                        {% endif %}
                         {% if h_company %}
                         <div class="d-flex align-items-center">
                             <div class="icon-circle-xs bg-body-tertiary text-primary me-2"><i class="fas fa-building"></i></div>
-                            <div class="fs-9 text-body-highlight">{{ h_company.name }}</div>
+                            <div class="fs-9 fw-semibold text-body-highlight">{{ h_company.name }}</div>
                         </div>
+                        {% if h_company.gst %}
+                        <div class="d-flex align-items-center">
+                            <div class="icon-circle-xs bg-body-tertiary text-primary me-2"><i class="fas fa-file-invoice"></i></div>
+                            <div class="fs-10 text-body-highlight">GSTIN: {{ h_company.gst }}</div>
+                        </div>
+                        {% endif %}
                         <div class="d-flex align-items-center">
                             <div class="icon-circle-xs bg-body-tertiary text-primary me-2"><i class="fas fa-phone"></i></div>
                             <div class="fs-9 text-body-highlight">{{ h_company.mobile|default:"No Phone" }}</div>
@@ -333,12 +666,20 @@
                             <div class="fs-9 text-body-highlight">{{ h_company.city }}, {{ h_company.state }}</div>
                         </div>
                         {% endif %}
+                        {% if seller_bank and can_admin_edit %}
+                        <div class="pt-2 border-top border-translucent fs-10 text-body-secondary">
+                            <div class="fw-bold text-uppercase fs-11 text-body-tertiary">Payout Bank</div>
+                            <div>{{ seller_bank.bankname }} &bull; A/C {{ seller_bank.accountno }} &bull; IFSC {{ seller_bank.ifsc }}</div>
+                        </div>
+                        {% endif %}
                     </div>
-                    <div class="mt-4">
+                    {% if can_admin_edit %}
+                    <div class="mt-4 d-print-none">
                         <a href="{% url 'app_user_detail' order.user_id %}" class="btn btn-phoenix-primary btn-sm w-100">
-                            View Full History
+                            View Full Seller History
                         </a>
                     </div>
+                    {% endif %}
                 </div>
             </div>
 
@@ -352,11 +693,11 @@
                         <div class="fs-9 lh-lg text-body-highlight">
                             {% if address_data %}
                                 <div class="fw-bold mb-1 text-info text-uppercase fs-10">Delivery To:</div>
-                                <div class="fw-bolder mb-2 fs-8">{{ address_data.name|default:h_user.name }}</div>
-                                
+                                <div class="fw-bolder mb-2 fs-8">{{ address_data.name|default:buyer_fallback_name }}</div>
+
                                 <div class="mb-0">{{ address_data.landmark1 }}</div>
                                 {% if address_data.landmark2 %}<div class="mb-0">{{ address_data.landmark2 }}</div>{% endif %}
-                                
+
                                 <div class="mb-2 fw-bold">
                                     {{ address_data.city|default:"" }}, {{ address_data.state|default:"" }} - {{ address_data.pincode|default:"" }}
                                 </div>
@@ -374,10 +715,10 @@
                 </div>
             </div>
 
-            <!-- Tracking Timeline -->
+            <!-- Logistics & Status Timeline -->
             <div class="card shadow-sm border-0">
                 <div class="card-header bg-body-tertiary py-3">
-                    <h5 class="mb-0"><i class="fas fa-stream me-2 text-warning"></i>Logistics & Timeline</h5>
+                    <h5 class="mb-0"><i class="fas fa-stream me-2 text-warning"></i>Logistics &amp; Status History</h5>
                 </div>
                 <div class="card-body">
                     <div class="timeline">
@@ -386,32 +727,41 @@
                             <div class="timeline-dot bg-{% if track.status == 1 %}success{% else %}warning{% endif %}"></div>
                             <div class="timeline-content">
                                 <div class="d-flex justify-content-between mb-1">
-                                    <h6 class="mb-0 fw-bold">{{ track.transname|default:"System Log" }}</h6>
-                                    <span class="fs-11 text-body-tertiary">{{ track.created_at|date:"d M, H:i" }}</span>
+                                    <h6 class="mb-0 fw-bold">{{ track.transname|default:"Tracking Update" }}</h6>
+                                    <span class="fs-11 text-body-tertiary">{{ track.created_at_ist|date:"d M, h:i A" }}</span>
                                 </div>
-                                <p class="fs-10 text-body-highlight mb-2">{{ track.text }}</p>
-                                {% if track.lrno %}
-                                <div class="bg-body-tertiary px-2 py-1 rounded d-inline-block border border-translucent">
-                                    <span class="fs-11 fw-bold text-primary">LR: {{ track.lrno }}</span>
+                                {% if track.text %}<p class="fs-10 text-body-highlight mb-2">{{ track.text }}</p>{% endif %}
+                                <div class="d-flex flex-wrap gap-1">
+                                    {% if track.lrno %}
+                                    <span class="badge badge-phoenix badge-phoenix-primary fs-11">LR: {{ track.lrno }}</span>
+                                    {% endif %}
+                                    {% if track.invoiceno %}
+                                    <span class="badge badge-phoenix badge-phoenix-info fs-11">Inv: {{ track.invoiceno }}</span>
+                                    {% endif %}
+                                    {% if track.ewaybillno %}
+                                    <span class="badge badge-phoenix badge-phoenix-secondary fs-11">E-Way: {{ track.ewaybillno }}</span>
+                                    {% endif %}
                                 </div>
-                                {% endif %}
                             </div>
                         </div>
                         {% empty %}
-                        <div class="text-center py-4">
+                        <div class="text-center py-3">
                             <i class="fas fa-clock fa-2x text-body-quaternary mb-2"></i>
-                            <p class="mb-0 fs-10 text-body-tertiary">No tracking history yet.</p>
+                            <p class="mb-0 fs-10 text-body-tertiary">No tracking updates yet.</p>
                         </div>
                         {% endfor %}
                     </div>
-                    
+
                     <div class="mt-4 pt-3 border-top border-translucent">
-                        <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3">Status Log</h6>
+                        <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3">Status Transitions (IST)</h6>
                         <div class="space-y-3">
-                            {% for status in order_statuses|slice:":5" %}
-                            <div class="d-flex justify-content-between align-items-center">
-                                <span class="fs-10 fw-bold text-body-emphasis">{{ status.status }}</span>
-                                <span class="fs-11 text-body-tertiary">{{ status.created_at|date:"d M" }}</span>
+                            {% for st in order_statuses %}
+                            <div class="d-flex justify-content-between align-items-start gap-2">
+                                <div>
+                                    <span class="fs-10 fw-bold text-body-emphasis d-block">{{ st.status }}</span>
+                                    {% if st.msg %}<small class="fs-11 text-body-tertiary">{{ st.msg }}</small>{% endif %}
+                                </div>
+                                <span class="fs-11 text-body-tertiary text-nowrap">{{ st.created_at_ist|date:"d M Y, h:i A" }}</span>
                             </div>
                             {% endfor %}
                         </div>
@@ -422,12 +772,67 @@
     </div>
 </div>
 
+<script>
+    function getCookie(name) {
+        let cookieValue = null;
+        if (document.cookie && document.cookie !== '') {
+            const cookies = document.cookie.split(';');
+            for (let i = 0; i < cookies.length; i++) {
+                const cookie = cookies[i].trim();
+                if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                    cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                    break;
+                }
+            }
+        }
+        return cookieValue;
+    }
+
+    function logUiOrderEvent(orderId, eventType, details) {
+        const fd = new FormData();
+        fd.append('event_type', eventType);
+        fd.append('details', details);
+        return fetch(`/core/orders/${orderId}/logs/event/`, {
+            method: 'POST',
+            headers: { 'X-CSRFToken': getCookie('csrftoken') },
+            body: fd
+        }).catch(() => {});
+    }
+
+    function handlePrintOrder(orderId) {
+        logUiOrderEvent(orderId, 'invoice_printed', 'Triggered Print Summary from CRM Order Detail.');
+        window.print();
+    }
+
+    function handleShareOrder(orderId) {
+        const summary = [
+            'Apni Factory Order #{{ order.orderno|escapejs }}',
+            'Status: {{ display_status|escapejs }}',
+            'Total: ₹{{ order.grandtotal|floatformat:2 }}',
+            'Buyer: {{ buyer_fallback_name|escapejs }} ({% if buyer_customer %}{{ buyer_customer.mobile|default:""|escapejs }}{% endif %})',
+            'Factory: {% if h_company %}{{ h_company.name|default:"Seller"|escapejs }}{% elif h_user %}{{ h_user.name|default:"Seller"|escapejs }}{% else %}Seller{% endif %}',
+            'LR No: {{ dispatch_summary.lr_no|default:"N/A"|escapejs }} | Seller Inv: {{ dispatch_summary.seller_invoice_no|default:"N/A"|escapejs }}',
+            'URL: ' + window.location.href
+        ].join('\n');
+
+        logUiOrderEvent(orderId, 'shared', 'Shared/copied CRM order summary.');
+        if (navigator.share) {
+            navigator.share({ title: 'Order #{{ order.orderno|escapejs }}', text: summary, url: window.location.href }).catch(() => {});
+        } else if (navigator.clipboard) {
+            navigator.clipboard.writeText(summary).then(() => {
+                alert('Order summary copied to clipboard & logged!');
+            }).catch(() => alert(summary));
+        } else {
+            alert(summary);
+        }
+    }
+</script>
+
 <style>
 .icon-circle { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 1.2rem; }
 .icon-circle-sm { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.9rem; }
 .icon-circle-xs { width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; }
 .timeline-dot { width: 12px; height: 12px; border-radius: 50%; position: absolute; left: -6px; top: 4px; z-index: 1; }
-.line-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .space-y-3 > * + * { margin-top: 0.75rem; }
 </style>
 {% endblock %}

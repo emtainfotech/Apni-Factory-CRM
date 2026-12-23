@@ -4,7 +4,15 @@
         <a class="fw-bold text-primary text-decoration-none d-block fs-9" href="{% url 'order_detail' order.id %}">
             <span class="fas fa-box-open me-1"></span>#{{ order.orderno }}
         </a>
-        <small class="text-body-quaternary fs-10">DB ID: #{{ order.id }}</small>
+        <small class="text-body-quaternary fs-10 d-block">
+            DB ID: #{{ order.id }}{% if order.products_count %} &bull; {{ order.products_count }} prod ({{ order.total_qty }} qty){% endif %}
+        </small>
+        {% if order.seller_invoice_no or order.lr_no %}
+        <div class="mt-1 d-flex flex-wrap gap-1">
+            {% if order.seller_invoice_no %}<span class="badge badge-phoenix badge-phoenix-info fs-11">INV: {{ order.seller_invoice_no }}</span>{% endif %}
+            {% if order.lr_no %}<span class="badge badge-phoenix badge-phoenix-secondary fs-11">LR: {{ order.lr_no }}</span>{% endif %}
+        </div>
+        {% endif %}
     </td>
 
     <td>
@@ -31,6 +39,9 @@
     <td class="text-end">
         <div class="fw-bold text-body-highlight fs-9">₹{{ order.grandtotal|floatformat:2 }}</div>
         <div class="fs-11 text-body-tertiary">Net ₹{{ order.netamount|floatformat:2 }}</div>
+        {% if order.taxamount %}
+        <div class="fs-11 text-body-quaternary">Tax ₹{{ order.taxamount|floatformat:2 }}</div>
+        {% endif %}
     </td>
 
     <td class="text-center">
@@ -40,23 +51,38 @@
         {% if order.txn_method %}
         <div class="fs-11 text-body-tertiary mt-1 text-uppercase">{{ order.txn_method }}</div>
         {% endif %}
+        {% if order.txn_id %}
+        <div class="fs-11 text-body-quaternary text-truncate" style="max-width: 120px; margin: 0 auto;" title="{{ order.txn_id }}">{{ order.txn_id }}</div>
+        {% endif %}
     </td>
 
     <td class="text-center">
         <span class="badge badge-phoenix fs-10 badge-phoenix-{% if order.pipeline_bucket == 'delivered' %}success{% elif order.pipeline_bucket == 'cancelled' or order.payment_bucket == 'failed' %}danger{% elif order.pipeline_bucket == 'received' or order.payment_bucket == 'pending' %}warning{% else %}info{% endif %}">
             <span class="fas fa-circle me-1 fs-11"></span>{{ order.current_status }}
         </span>
+        {% if order.settlement_status %}
+        <div class="mt-1">
+            <span class="badge badge-phoenix fs-11 badge-phoenix-{% if order.settlement_status == 'completed' or order.settlement_status == 'eligible' %}success{% elif order.settlement_status == 'on_hold' %}danger{% else %}secondary{% endif %}">
+                Payout: {{ order.settlement_status|title }}
+            </span>
+        </div>
+        {% endif %}
     </td>
 
     <td class="fs-10 text-body-tertiary">
-        <div>{{ order.created_at|date:"d M Y" }}</div>
-        <div class="fs-11 text-body-quaternary">{{ order.created_at|date:"H:i" }} IST</div>
+        <div class="fw-semibold text-body-emphasis">{{ order.created_at|date:"d M Y" }}</div>
+        <div class="fs-11 text-body-secondary">{{ order.created_at|date:"h:i A" }} IST</div>
     </td>
 
     <td class="text-end pe-4">
-        <a href="{% url 'order_detail' order.id %}" class="btn btn-sm btn-phoenix-secondary" title="View Full Details">
-            <i class="fas fa-eye me-1 fs-10"></i>Details
-        </a>
+        <div class="d-inline-flex gap-1">
+            <a href="{% url 'order_detail' order.id %}" class="btn btn-xs btn-phoenix-primary" title="View Full Order Details">
+                <i class="fas fa-eye me-1"></i>Details
+            </a>
+            <a href="{% url 'order_detail' order.id %}#order-activity-logs" class="btn btn-xs btn-phoenix-secondary" title="View & Generate Order Logs">
+                <i class="fas fa-history"></i>
+            </a>
+        </div>
     </td>
 </tr>
 {% empty %}
