@@ -173,6 +173,18 @@
 
                                         <li class="nav-item">
                                             <div class="nav-item-wrapper">
+                                                <a class="nav-link {% if 'companies' in request.path %}active{% endif %}"
+                                                    href="{% url 'employee_portal:assigned_company_list' %}">
+                                                    <div class="d-flex align-items-center">
+                                                        <span class="nav-link-icon"><span data-feather="shield"></span></span>
+                                                        <span class="nav-link-text">Assigned Companies</span>
+                                                    </div>
+                                                </a>
+                                            </div>
+                                        </li>
+
+                                        <li class="nav-item">
+                                            <div class="nav-item-wrapper">
                                                 <a class="nav-link {% if 'customers' in request.path and 'kanban' not in request.path %}active{% endif %}"
                                                     href="{% url 'employee_portal:customer_list' %}">
                                                     <div class="d-flex align-items-center">

@@ -3160,3 +3160,92 @@ def followup_reminders_api(request):
     })
 
 
+@login_required
+@employee_required
+def assigned_company_list(request):
+    """Show companies assigned to the logged-in CRM employee (or all if Admin/Manager)."""
+    from core.models import CompanyAssignment, VerifiedGST
+    from core.services.company_service import (
+        fetch_companies_raw,
+        fetch_company_staff_counts,
+        fetch_main_categories_map,
+        is_company_active,
+        is_purchase_allowed,
+        resolve_company_media_url,
+    )
+    from core.services.product_detail_service import _to_float, _to_int
+
+    is_privileged = request.user.is_superuser or request.user.role == 'admin'
+    if is_privileged:
+        assignments = CompanyAssignment.objects.select_related('assigned_to').all()
+    else:
+        assignments = CompanyAssignment.objects.select_related('assigned_to').filter(assigned_to=request.user)
+
+    assign_map = {a.company_id: a for a in assignments}
+    assigned_ids = list(assign_map.keys())
+    raw_companies = fetch_companies_raw(company_ids=assigned_ids) if assigned_ids else []
+
+    main_cat_map = fetch_main_categories_map()
+    staff_counts = fetch_company_staff_counts(assigned_ids)
+    gsts = [str(c.get('gst') or '').strip().upper() for c in raw_companies if c.get('gst')]
+    verified_gst_set = set(VerifiedGST.objects.filter(gst_number__in=gsts).values_list('gst_number', flat=True))
+
+    companies = []
+    for c in raw_companies:
+        cid = int(c['id'])
+        mid = _to_int(c.get('maincategory_id'), 0)
+        gst_val = str(c.get('gst') or '').strip().upper()
+        ca = assign_map.get(cid)
+        companies.append({
+            'id': cid,
+            'name': c.get('name') or f"Company #{cid}",
+            'email': c.get('email') or '-',
+            'mobile': c.get('mobile') or '-',
+            'logo_url': resolve_company_media_url(c.get('logo')),
+            'main_category_name': main_cat_map.get(mid, f"Category #{mid}" if mid else "Not Set"),
+            'gst': gst_val or '-',
+            'gst_legal_name': c.get('gst_legal_name') or '',
+            'gst_verified': bool(c.get('gst_verified_at')) or (gst_val in verified_gst_set),
+            'city': c.get('city') or '',
+            'state': c.get('state') or '',
+            'minordervalue': _to_float(c.get('minordervalue'), 0.0),
+            'is_active': is_company_active(c.get('status')),
+            'is_purchasable': is_purchase_allowed(c.get('allow_purchase')),
+            'staff_count': staff_counts.get(cid, 0),
+            'crm_notes': ca.crm_notes if ca else '',
+            'assigned_to': ca.assigned_to if ca else None,
+        })
+
+    return render(request, 'employee_portal/assigned_company_list.html', {
+        'companies': companies,
+        'is_privileged': is_privileged,
+    })
+
+
+@login_required
+@employee_required
+def assigned_company_detail(request, company_id):
+    """Show full Company Profile (details, GST, Staff, Brands) for an assigned company."""
+    from core.models import CompanyAssignment
+    from core.services.company_service import build_enriched_company_detail, fetch_single_company_raw
+
+    is_privileged = request.user.is_superuser or request.user.role == 'admin'
+    assignment = CompanyAssignment.objects.filter(company_id=company_id).first()
+    if not is_privileged and (not assignment or assignment.assigned_to_id != request.user.id):
+        messages.error(request, "You do not have access to this company profile.")
+        return redirect('employee_portal:assigned_company_list')
+
+    row = fetch_single_company_raw(company_id)
+    if not row:
+        messages.error(request, "Company record not found.")
+        return redirect('employee_portal:assigned_company_list')
+
+    cd = build_enriched_company_detail(row)
+    can_view_commission = is_privileged or request.user.role == 'manager'
+    return render(request, 'employee_portal/assigned_company_detail.html', {
+        'cd': cd,
+        'can_view_commission': can_view_commission,
+    })
+
+
+

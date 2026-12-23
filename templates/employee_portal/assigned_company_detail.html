@@ -1,0 +1,100 @@
+{% extends 'employee_portal/base.html' %}
+
+{% block content %}
+<div class="mb-9">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+        <div class="d-flex align-items-center gap-3">
+            <a href="{% url 'employee_portal:assigned_company_list' %}" class="btn btn-sm btn-phoenix-secondary">
+                <i class="fas fa-arrow-left me-1"></i>My Companies
+            </a>
+            {% if cd.logo_url %}
+            <img src="{{ cd.logo_url }}" alt="{{ cd.name }}" class="rounded border bg-white" style="width:48px;height:48px;object-fit:contain;">
+            {% endif %}
+            <div>
+                <h2 class="mb-0">{{ cd.name }} <span class="badge bg-primary-subtle text-primary fs-10">#{{ cd.id }}</span></h2>
+                <p class="text-body-tertiary mb-0 fs-9">{{ cd.main_category_name }} &bull; Owner: {{ cd.owner_name }}</p>
+            </div>
+        </div>
+        <span class="badge badge-phoenix {% if cd.is_active %}badge-phoenix-success{% else %}badge-phoenix-danger{% endif %} fs-9">
+            {% if cd.is_active %}Active{% else %}Inactive{% endif %}
+        </span>
+    </div>
+
+    {% if cd.crm_notes %}
+    <div class="alert alert-info border-info-subtle mb-4">
+        <strong><i class="fas fa-sticky-note me-2"></i>Admin CRM Notes:</strong> {{ cd.crm_notes }}
+    </div>
+    {% endif %}
+
+    <div class="row g-4">
+        <div class="col-12 col-xl-4">
+            <div class="card shadow-sm border-0 mb-4">
+                <div class="card-header bg-body-tertiary py-3">
+                    <h6 class="mb-0 fw-bold">Contact &amp; Location</h6>
+                </div>
+                <div class="card-body fs-9">
+                    <div class="mb-2"><span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block">Owner</span>{{ cd.owner_name }}</div>
+                    <div class="mb-2"><span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block">Email</span>{{ cd.email }}</div>
+                    <div class="mb-2"><span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block">Mobile</span>{{ cd.mobile }}</div>
+                    <div class="mb-2"><span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block">Min Order Value</span>₹{{ cd.minordervalue|floatformat:2 }}</div>
+                    {% if can_view_commission %}
+                    <div class="mb-2"><span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block">Commission</span>{{ cd.comission|floatformat:2 }}%</div>
+                    {% endif %}
+                    <div class="mb-2"><span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block">Address</span>{{ cd.address }}</div>
+                    <div class="mb-0"><span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block">City / State / Pin</span>{{ cd.city }}, {{ cd.state }} - {{ cd.pincode }}</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-xl-8">
+            <div class="card shadow-sm border-0 mb-4">
+                <div class="card-header bg-body-tertiary py-3">
+                    <h6 class="mb-0 fw-bold">GST Tax Profile</h6>
+                </div>
+                <div class="card-body row g-3 fs-9">
+                    <div class="col-6 col-md-4"><span class="text-body-tertiary fs-10 d-block">GSTIN</span><strong>{{ cd.gst }}</strong></div>
+                    <div class="col-6 col-md-4"><span class="text-body-tertiary fs-10 d-block">Legal Name</span>{{ cd.gst_legal_name }}</div>
+                    <div class="col-6 col-md-4"><span class="text-body-tertiary fs-10 d-block">Trade Name</span>{{ cd.gst_trade_name }}</div>
+                    <div class="col-6 col-md-4"><span class="text-body-tertiary fs-10 d-block">GST Status</span>{{ cd.gst_status }}</div>
+                    <div class="col-6 col-md-4"><span class="text-body-tertiary fs-10 d-block">Taxpayer Type</span>{{ cd.gst_taxpayer_type }}</div>
+                    <div class="col-6 col-md-4"><span class="text-body-tertiary fs-10 d-block">Registration Date</span>{{ cd.gst_registration_date }}</div>
+                </div>
+            </div>
+
+            <div class="card shadow-sm border-0 mb-4">
+                <div class="card-header bg-body-tertiary py-3">
+                    <h6 class="mb-0 fw-bold">Company Staff Members ({{ cd.staff_count }})</h6>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-sm fs-10 mb-0">
+                            <thead>
+                                <tr>
+                                    <th class="ps-3">Staff User ID</th>
+                                    <th>Name</th>
+                                    <th>Email</th>
+                                    <th>Role</th>
+                                    <th>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for st in cd.staff_members %}
+                                <tr>
+                                    <td class="ps-3">#{{ st.user_id }}</td>
+                                    <td class="fw-bold">{{ st.name }}</td>
+                                    <td>{{ st.email }}</td>
+                                    <td>{{ st.role_label }}</td>
+                                    <td>{% if st.is_active %}Active{% else %}Inactive{% endif %}</td>
+                                </tr>
+                                {% empty %}
+                                <tr><td colspan="5" class="text-center py-3 text-body-tertiary">No staff members.</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

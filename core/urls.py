@@ -104,6 +104,7 @@ urlpatterns = [
     path('categories/category/<int:category_id>/', views.app_subcategory_list, name='app_subcategory_list'),
     path('brands/', views.app_brand_list, name='app_brand_list'),
     path('companies/', views.app_company_list, name='app_company_list'),
+    path('companies/<int:company_id>/', views.app_company_detail, name='app_company_detail'),
     path('support/tickets/', views.app_ticket_list, name='app_ticket_list'),
     path('wallet/transactions/', views.app_wallet_transactions, name='app_wallet_list'),
     path('faqs/', views.app_faq_list, name='app_faq_list'),

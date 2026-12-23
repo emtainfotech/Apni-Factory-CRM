@@ -19,9 +19,21 @@
         <div class="col-12">
             {% for message in messages %}
             <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
-                {{ message }}
+                {{ message|safe }}
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    {% if parent_staff_companies %}
+    <div class="alert alert-info border-info-subtle mb-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+            <i class="fas fa-user-tag me-2"></i>
+            <strong>Seller Staff Account:</strong> This user is a staff member (excluded from top-level Sellers directory). View their profile inside their parent Company Profile:
+            {% for p in parent_staff_companies %}
+                <a href="{% url 'app_company_detail' p.company_id %}" class="fw-bold text-decoration-underline ms-1">{{ p.company_name|default:"Company" }} (#{{ p.company_id }})</a>
             {% endfor %}
         </div>
     </div>
@@ -282,78 +294,233 @@
                     <div class="tab-content" id="hostingerUserTabsContent">
                         <!-- Companies Tab -->
                         <div class="tab-pane fade show active" id="companies" role="tabpanel">
-                            {% for company in companies %}
-                            <div class="card shadow-sm border border-translucent mb-4">
-                                <div class="card-header bg-body-tertiary d-flex justify-content-between align-items-center py-2">
-                                    <h6 class="mb-0 fw-bold"><i class="fas fa-building text-primary me-2"></i>{{ company.name }}</h6>
-                                    <button class="btn btn-xs btn-phoenix-primary" data-bs-toggle="modal" data-bs-target="#editCompanyModal-{{ company.id }}">
-                                        <i class="fas fa-edit me-1"></i>Edit Company
-                                    </button>
-                                </div>
-                                <div class="card-body p-3">
-                                    <div class="row g-3 fs-9">
-                                        <div class="col-6 col-md-4">
-                                            <span class="text-body-quaternary fw-bold text-uppercase d-block">Status</span>
-                                            <span class="badge bg-{% if company.status == 1 %}success{% else %}danger{% endif %}-subtle text-{% if company.status == 1 %}success{% else %}danger{% endif %}">
-                                                {% if company.status == 1 %}Active{% else %}Inactive{% endif %}
-                                            </span>
+                            {% for cd in enriched_companies %}
+                            <div class="card shadow-sm border border-translucent mb-4 overflow-hidden">
+                                <div class="card-header bg-body-tertiary d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
+                                    <div class="d-flex align-items-center gap-3">
+                                        {% if cd.logo_url %}
+                                        <img src="{{ cd.logo_url }}" alt="{{ cd.name }}" class="rounded border bg-white" style="width:48px;height:48px;object-fit:contain;">
+                                        {% else %}
+                                        <div class="rounded bg-primary-subtle text-primary fw-bold d-flex align-items-center justify-content-center" style="width:48px;height:48px;">{{ cd.name|slice:":1"|upper }}</div>
+                                        {% endif %}
+                                        <div>
+                                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                                <h5 class="mb-0 fw-bold">{{ cd.name }}</h5>
+                                                <span class="badge bg-secondary-subtle text-body-emphasis fs-11">Company #{{ cd.id }}</span>
+                                                <span class="badge bg-{% if cd.is_active %}success{% else %}danger{% endif %}-subtle text-{% if cd.is_active %}success{% else %}danger{% endif %} fs-11">
+                                                    {% if cd.is_active %}Active{% else %}Inactive{% endif %}
+                                                </span>
+                                                <span class="badge bg-{% if cd.is_purchasable %}info{% else %}warning{% endif %}-subtle text-{% if cd.is_purchasable %}info{% else %}warning{% endif %} fs-11">
+                                                    {% if cd.is_purchasable %}Purchasable (Live){% else %}Demo / Paused{% endif %}
+                                                </span>
+                                            </div>
+                                            <div class="fs-10 text-body-tertiary mt-1">
+                                                Main Category: <strong>{{ cd.main_category_name }}</strong> (ID: {{ cd.maincategory_id }})
+                                                &bull; Products: <strong>{{ cd.products_count }}</strong>
+                                                &bull; Brands: <strong>{{ cd.brands_count }}</strong>
+                                                &bull; Staff: <strong>{{ cd.staff_count }}</strong>
+                                                &bull; Orders: <strong>{{ cd.orders_count }}</strong>
+                                            </div>
                                         </div>
+                                    </div>
+                                    <div class="d-flex flex-wrap gap-2">
+                                        <a href="{% url 'app_company_detail' cd.id %}" class="btn btn-xs btn-phoenix-info">
+                                            <i class="fas fa-external-link-alt me-1"></i>Full Company Profile
+                                        </a>
+                                        <button class="btn btn-xs btn-phoenix-primary" data-bs-toggle="modal" data-bs-target="#editCompanyModal-{{ cd.id }}">
+                                            <i class="fas fa-edit me-1"></i>Edit Company
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {% if cd.banner_url %}
+                                <div class="bg-body-tertiary border-bottom px-3 py-2 text-center">
+                                    <img src="{{ cd.banner_url }}" alt="{{ cd.name }} Banner" class="rounded border" style="max-height:110px; max-width:100%; object-fit:cover;">
+                                </div>
+                                {% endif %}
+
+                                <div class="card-body p-3">
+                                    <!-- CRM Employee Assignment Row -->
+                                    <form method="POST" class="row g-2 align-items-end bg-body-tertiary border border-translucent rounded-2 p-2 mb-3">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="action" value="assign_company">
+                                        <input type="hidden" name="company_id" value="{{ cd.id }}">
+                                        <input type="hidden" name="company_name" value="{{ cd.name }}">
+                                        <div class="col-12 col-md-4">
+                                            <label class="form-label fs-11 fw-bold text-uppercase text-body-tertiary mb-1">
+                                                <i class="fas fa-user-tie me-1 text-primary"></i>Assigned CRM Employee
+                                            </label>
+                                            <select name="assigned_to" class="form-select form-select-sm">
+                                                <option value="">-- Unassigned --</option>
+                                                {% for emp in crm_employees %}
+                                                <option value="{{ emp.id }}" {% if cd.assigned_to_id == emp.id %}selected{% endif %}>
+                                                    {{ emp.get_display_name }} ({{ emp.get_role_display }})
+                                                </option>
+                                                {% endfor %}
+                                            </select>
+                                        </div>
+                                        <div class="col-12 col-md-5">
+                                            <label class="form-label fs-11 fw-bold text-uppercase text-body-tertiary mb-1">CRM Notes</label>
+                                            <input type="text" name="crm_notes" class="form-control form-control-sm" value="{{ cd.crm_notes }}" placeholder="Optional account management notes...">
+                                        </div>
+                                        <div class="col-12 col-md-3">
+                                            <button type="submit" class="btn btn-sm btn-primary w-100">
+                                                <i class="fas fa-user-check me-1"></i>Assign Company
+                                            </button>
+                                        </div>
+                                    </form>
+
+                                    <!-- Core Details -->
+                                    <div class="row g-3 fs-9 mb-3">
                                         <div class="col-6 col-md-4">
                                             <span class="text-body-quaternary fw-bold text-uppercase d-block">Email</span>
-                                            <span>{{ company.email|default:"-" }}</span>
+                                            <span>{{ cd.email }}</span>
                                         </div>
                                         <div class="col-6 col-md-4">
                                             <span class="text-body-quaternary fw-bold text-uppercase d-block">Mobile</span>
-                                            <span>{{ company.mobile|default:"-" }}</span>
+                                            <span>{{ cd.mobile }}</span>
                                         </div>
                                         <div class="col-6 col-md-4">
-                                            <span class="text-body-quaternary fw-bold text-uppercase d-block">Main Category ID</span>
-                                            <span>{{ company.maincategory_id }}</span>
-                                        </div>
-                                        <div class="col-6 col-md-4">
-                                            <span class="text-body-quaternary fw-bold text-uppercase d-block">GSTIN</span>
-                                            <span class="align-items-center d-flex flex-wrap gap-1">
-                                                {{ company.gst|default:"-" }}
-                                                {% if company.gst %}
-                                                <button class="btn btn-xs btn-outline-success py-0 px-2 fs-11"
-                                                        hx-get="{% url 'verify_gst_ajax' %}?company_id={{ company.id }}&gst_number={{ company.gst }}"
-                                                        hx-target="#gst-verification-company-{{ company.id }}"
-                                                        hx-swap="innerHTML">
-                                                    <i class="fas fa-check-double me-1"></i>Verify GST
-                                                </button>
-                                                {% endif %}
-                                            </span>
-                                            <div id="gst-verification-company-{{ company.id }}" class="mt-2"></div>
-                                        </div>
-                                        <div class="col-6 col-md-4">
-                                            <span class="text-body-quaternary fw-bold text-uppercase d-block">CRN</span>
-                                            <span>{{ company.crn|default:"-" }}</span>
+                                            <span class="text-body-quaternary fw-bold text-uppercase d-block">CRN / Reg No</span>
+                                            <span>{{ cd.crn }}</span>
                                         </div>
                                         <div class="col-6 col-md-4">
                                             <span class="text-body-quaternary fw-bold text-uppercase d-block">Min Order Value</span>
-                                            <span>₹{{ company.minordervalue }}</span>
+                                            <span class="fw-bold">₹{{ cd.minordervalue|floatformat:2 }}</span>
                                         </div>
                                         <div class="col-6 col-md-4">
                                             <span class="text-body-quaternary fw-bold text-uppercase d-block">Commission</span>
-                                            <span>{{ company.comission }}%</span>
+                                            <span class="fw-bold">{{ cd.comission|floatformat:2 }}%</span>
                                         </div>
                                         <div class="col-6 col-md-4">
-                                            <span class="text-body-quaternary fw-bold text-uppercase d-block">Location City/State/Pincode</span>
-                                            <span>{{ company.city|default:"-" }}, {{ company.state|default:"-" }} - {{ company.pincode }}</span>
+                                            <span class="text-body-quaternary fw-bold text-uppercase d-block">City / State / Pincode</span>
+                                            <span>{{ cd.city }}, {{ cd.state }} - {{ cd.pincode }}</span>
+                                        </div>
+                                        <div class="col-12">
+                                            <span class="text-body-quaternary fw-bold text-uppercase d-block">Full Address</span>
+                                            <span>{{ cd.address }}</span>
                                         </div>
                                         <div class="col-12">
                                             <span class="text-body-quaternary fw-bold text-uppercase d-block">Restricted Cities</span>
-                                            <span>{{ company.restricted_city|default:"None" }}</span>
+                                            <span>{{ cd.restricted_city }}</span>
                                         </div>
                                         <div class="col-6 col-md-4">
-                                            <span class="text-body-quaternary fw-bold text-uppercase d-block">Created At</span>
-                                            <span>{{ company.created_at|date:"Y-m-d H:i" }}</span>
+                                            <span class="text-body-quaternary fw-bold text-uppercase d-block">Created At (IST)</span>
+                                            <span>{{ cd.created_at_ist }}</span>
                                         </div>
                                         <div class="col-6 col-md-4">
-                                            <span class="text-body-quaternary fw-bold text-uppercase d-block">Updated At</span>
-                                            <span>{{ company.updated_at|date:"Y-m-d H:i" }}</span>
+                                            <span class="text-body-quaternary fw-bold text-uppercase d-block">Updated At (IST)</span>
+                                            <span>{{ cd.updated_at_ist }}</span>
                                         </div>
                                     </div>
+
+                                    <!-- Extended GST Profile -->
+                                    <div class="border rounded-2 p-3 bg-body-tertiary mb-3">
+                                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                            <h6 class="mb-0 fw-bold">
+                                                <i class="fas fa-file-invoice text-success me-2"></i>GST Verification &amp; Tax Details
+                                                {% if cd.gst_verified %}
+                                                <span class="badge badge-phoenix badge-phoenix-success fs-11 ms-1">Verified ({{ cd.gst_provider }})</span>
+                                                {% else %}
+                                                <span class="badge badge-phoenix badge-phoenix-warning fs-11 ms-1">Not Verified</span>
+                                                {% endif %}
+                                            </h6>
+                                            <form method="POST" class="d-flex gap-1">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="action" value="verify_gst_company">
+                                                <input type="hidden" name="company_id" value="{{ cd.id }}">
+                                                <input type="text" name="gst_number" value="{% if cd.gst != '-' %}{{ cd.gst }}{% endif %}" placeholder="15-digit GSTIN" class="form-control form-control-sm" style="width:170px;" required>
+                                                <button type="submit" class="btn btn-xs btn-success">
+                                                    <i class="fas fa-shield-alt me-1"></i>Verify &amp; Sync GST
+                                                </button>
+                                            </form>
+                                        </div>
+                                        <div class="row g-2 fs-10">
+                                            <div class="col-6 col-md-4"><span class="text-body-tertiary d-block">GSTIN</span><strong>{{ cd.gst }}</strong></div>
+                                            <div class="col-6 col-md-4"><span class="text-body-tertiary d-block">Legal Name</span><strong>{{ cd.gst_legal_name }}</strong></div>
+                                            <div class="col-6 col-md-4"><span class="text-body-tertiary d-block">Trade Name</span><strong>{{ cd.gst_trade_name }}</strong></div>
+                                            <div class="col-6 col-md-4"><span class="text-body-tertiary d-block">GST Status</span>{{ cd.gst_status }}</div>
+                                            <div class="col-6 col-md-4"><span class="text-body-tertiary d-block">Taxpayer Type</span>{{ cd.gst_taxpayer_type }}</div>
+                                            <div class="col-6 col-md-4"><span class="text-body-tertiary d-block">Constitution</span>{{ cd.gst_constitution }}</div>
+                                            <div class="col-6 col-md-4"><span class="text-body-tertiary d-block">Registration Date</span>{{ cd.gst_registration_date }}</div>
+                                            <div class="col-6 col-md-4"><span class="text-body-tertiary d-block">E-Invoice Status</span>{{ cd.gst_einvoice_status }}</div>
+                                            <div class="col-6 col-md-4"><span class="text-body-tertiary d-block">Last Verified At</span>{{ cd.gst_verified_at_ist }}</div>
+                                            <div class="col-6 col-md-6"><span class="text-body-tertiary d-block">State / Central Jurisdiction</span>{{ cd.gst_state_jurisdiction }} | {{ cd.gst_central_jurisdiction }}</div>
+                                            <div class="col-6 col-md-6"><span class="text-body-tertiary d-block">Nature of Business</span>{{ cd.gst_nature_of_business }}</div>
+                                        </div>
+                                    </div>
+
+                                    <!-- Company Staff Members (Shown in Company Profile, hidden from Sellers directory) -->
+                                    <div class="border rounded-2 p-3 mb-3">
+                                        <div class="d-flex justify-content-between align-items-center mb-2">
+                                            <h6 class="mb-0 fw-bold"><i class="fas fa-users-cog text-primary me-2"></i>Company Staff Members ({{ cd.staff_count }})</h6>
+                                        </div>
+                                        {% if cd.staff_members %}
+                                        <div class="table-responsive">
+                                            <table class="table table-sm fs-10 mb-0">
+                                                <thead class="bg-body-tertiary">
+                                                    <tr>
+                                                        <th>Staff User ID</th>
+                                                        <th>Staff Name</th>
+                                                        <th>Email</th>
+                                                        <th>Role</th>
+                                                        <th>Invited By</th>
+                                                        <th>Status</th>
+                                                        <th>Activated On</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {% for st in cd.staff_members %}
+                                                    <tr>
+                                                        <td><span class="badge bg-primary-subtle text-primary">#{{ st.user_id }}</span></td>
+                                                        <td class="fw-bold">{{ st.name }}</td>
+                                                        <td>{{ st.email }}</td>
+                                                        <td><span class="badge bg-info-subtle text-info">{{ st.role_label }}</span></td>
+                                                        <td>{{ st.invited_by_name }}</td>
+                                                        <td>
+                                                            <span class="badge bg-{% if st.is_active %}success{% else %}danger{% endif %}-subtle text-{% if st.is_active %}success{% else %}danger{% endif %}">
+                                                                {% if st.is_active %}Active{% else %}Inactive{% endif %}
+                                                            </span>
+                                                        </td>
+                                                        <td>{{ st.activated_at_ist }}</td>
+                                                    </tr>
+                                                    {% endfor %}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                        {% else %}
+                                        <p class="text-body-tertiary fs-10 mb-0">No staff members added to this company.</p>
+                                        {% endif %}
+                                    </div>
+
+                                    <!-- Brands Summary -->
+                                    {% if cd.brands %}
+                                    <div class="border rounded-2 p-3">
+                                        <h6 class="mb-2 fw-bold"><i class="fas fa-award text-warning me-2"></i>Registered Brands ({{ cd.brands_count }})</h6>
+                                        <div class="table-responsive">
+                                            <table class="table table-sm fs-10 mb-0">
+                                                <thead>
+                                                    <tr>
+                                                        <th>Brand Name</th>
+                                                        <th>Trademark No</th>
+                                                        <th>Registration</th>
+                                                        <th>Status</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {% for br in cd.brands %}
+                                                    <tr>
+                                                        <td class="fw-semibold">{{ br.name }}</td>
+                                                        <td>{{ br.trademarkno }}</td>
+                                                        <td><span class="badge bg-{{ br.tm_badge }}-subtle text-{{ br.tm_badge }}">{{ br.tm_label }}</span></td>
+                                                        <td><span class="badge bg-{% if br.is_active %}success{% else %}danger{% endif %}-subtle text-{% if br.is_active %}success{% else %}danger{% endif %}">{% if br.is_active %}Active{% else %}Inactive{% endif %}</span></td>
+                                                    </tr>
+                                                    {% endfor %}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                    {% endif %}
                                 </div>
                             </div>
                             {% empty %}
@@ -536,74 +703,90 @@
 </div>
 
 <!-- EDIT COMPANY MODALS -->
-{% for company in companies %}
-<div class="modal fade" id="editCompanyModal-{{ company.id }}" tabindex="-1" aria-hidden="true">
+{% for cd in enriched_companies %}
+<div class="modal fade" id="editCompanyModal-{{ cd.id }}" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content border-0 shadow-lg">
             <div class="modal-header bg-primary py-3">
-                <h5 class="modal-title text-white fw-bold"><i class="fas fa-building me-2"></i>Edit Company: {{ company.name }}</h5>
+                <h5 class="modal-title text-white fw-bold"><i class="fas fa-building me-2"></i>Edit Company: {{ cd.name }}</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <form method="POST">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="edit_company">
-                <input type="hidden" name="company_id" value="{{ company.id }}">
+                <input type="hidden" name="company_id" value="{{ cd.id }}">
                 <div class="modal-body p-4">
                     <div class="row g-3">
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-semibold">Company Name</label>
-                            <input type="text" name="name" class="form-control" value="{{ company.name }}" required>
+                            <input type="text" name="name" class="form-control" value="{{ cd.name }}" required>
                         </div>
-                        <div class="col-12 col-md-6">
+                        <div class="col-12 col-md-3">
                             <label class="form-label fw-semibold">Status</label>
                             <select name="status" class="form-select">
-                                <option value="1" {% if company.status == 1 %}selected{% endif %}>Active</option>
-                                <option value="0" {% if company.status == 0 %}selected{% endif %}>Inactive</option>
+                                <option value="1" {% if cd.is_active %}selected{% endif %}>Active</option>
+                                <option value="0" {% if not cd.is_active %}selected{% endif %}>Inactive</option>
+                            </select>
+                        </div>
+                        <div class="col-12 col-md-3">
+                            <label class="form-label fw-semibold">Allow Purchase</label>
+                            <select name="allow_purchase" class="form-select">
+                                <option value="1" {% if cd.is_purchasable %}selected{% endif %}>Live (Purchasable)</option>
+                                <option value="0" {% if not cd.is_purchasable %}selected{% endif %}>Demo Only</option>
                             </select>
                         </div>
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-semibold">Email</label>
-                            <input type="email" name="email" class="form-control" value="{{ company.email }}">
+                            <input type="email" name="email" class="form-control" value="{{ cd.company.email|default:'' }}">
                         </div>
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-semibold">Mobile</label>
-                            <input type="text" name="mobile" class="form-control" value="{{ company.mobile }}">
+                            <input type="text" name="mobile" class="form-control" value="{{ cd.company.mobile|default:'' }}">
                         </div>
                         <div class="col-12 col-md-6">
-                            <label class="form-label fw-semibold">Main Category ID</label>
-                            <input type="number" name="maincategory_id" class="form-control" value="{{ company.maincategory_id }}">
+                            <label class="form-label fw-semibold">Main Category</label>
+                            <select name="maincategory_id" class="form-select">
+                                <option value="0">-- Select Main Category --</option>
+                                {% for mc in main_categories %}
+                                <option value="{{ mc.id }}" {% if cd.maincategory_id == mc.id %}selected{% endif %}>{{ mc.name }} (#{{ mc.id }})</option>
+                                {% endfor %}
+                            </select>
                         </div>
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-semibold">GSTIN</label>
-                            <input type="text" name="gst" class="form-control" value="{{ company.gst }}">
+                            <input type="text" name="gst" class="form-control text-uppercase" value="{{ cd.company.gst|default:'' }}">
                         </div>
-                        <div class="col-12 col-md-6">
+                        <div class="col-12 col-md-4">
                             <label class="form-label fw-semibold">CRN</label>
-                            <input type="text" name="crn" class="form-control" value="{{ company.crn }}">
+                            <input type="text" name="crn" class="form-control" value="{{ cd.company.crn|default:'' }}">
                         </div>
-                        <div class="col-12 col-md-6">
+                        <div class="col-12 col-md-4">
                             <label class="form-label fw-semibold">Min Order Value (₹)</label>
-                            <input type="number" name="minordervalue" class="form-control" value="{{ company.minordervalue }}">
+                            <input type="number" step="0.01" name="minordervalue" class="form-control" value="{{ cd.minordervalue }}">
                         </div>
-                        <div class="col-12 col-md-6">
+                        <div class="col-12 col-md-4">
                             <label class="form-label fw-semibold">Commission (%)</label>
-                            <input type="number" name="comission" class="form-control" value="{{ company.comission }}">
+                            <input type="number" step="0.01" name="comission" class="form-control" value="{{ cd.comission }}">
                         </div>
-                        <div class="col-12 col-md-6">
+                        <div class="col-12">
+                            <label class="form-label fw-semibold">Full Address</label>
+                            <input type="text" name="address" class="form-control" value="{{ cd.company.address|default:'' }}">
+                        </div>
+                        <div class="col-12 col-md-4">
                             <label class="form-label fw-semibold">City</label>
-                            <input type="text" name="city" class="form-control" value="{{ company.city }}">
+                            <input type="text" name="city" class="form-control" value="{{ cd.company.city|default:'' }}">
                         </div>
-                        <div class="col-12 col-md-6">
+                        <div class="col-12 col-md-4">
                             <label class="form-label fw-semibold">State</label>
-                            <input type="text" name="state" class="form-control" value="{{ company.state }}">
+                            <input type="text" name="state" class="form-control" value="{{ cd.company.state|default:'' }}">
                         </div>
-                        <div class="col-12 col-md-6">
+                        <div class="col-12 col-md-4">
                             <label class="form-label fw-semibold">Pincode</label>
-                            <input type="number" name="pincode" class="form-control" value="{{ company.pincode }}">
+                            <input type="text" name="pincode" class="form-control" value="{{ cd.company.pincode|default:'' }}">
                         </div>
                         <div class="col-12">
                             <label class="form-label fw-semibold">Restricted Cities</label>
-                            <textarea name="restricted_city" class="form-control" rows="2">{{ company.restricted_city }}</textarea>
+                            <textarea name="restricted_city" class="form-control" rows="2">{{ cd.company.restricted_city|default:'' }}</textarea>
                         </div>
                     </div>
                 </div>

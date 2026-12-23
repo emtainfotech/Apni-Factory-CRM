@@ -3206,19 +3206,35 @@ def process_import(data, request, filename="Uploaded File"):
 @user_passes_test(is_admin)
 def app_user_list(request):
     """
-    Lists users from the App database with dual onboarding & catalogue lifecycle tracking.
+    Lists seller owners/admins from the App database with dual onboarding & catalogue tracking.
+    Seller staff accounts are excluded from this directory and shown inside their parent Company Profile.
     """
-    from .models import SellerOnboardingTracker, VerifiedGST
-    from .seller_communications import get_seller_contact_details
+    from .models import CompanyAssignment, SellerOnboardingTracker, VerifiedGST
+    from .services.company_service import (
+        fetch_company_staff_counts,
+        fetch_staff_only_user_ids,
+        is_company_active,
+    )
 
     users_qs = HostingerUser.objects.all().order_by('-created_at')
-    
-    # Search logic
+
+    # Exclude seller staff members so only company owners / admins appear in the Sellers table
+    staff_only_ids = fetch_staff_only_user_ids()
+    if staff_only_ids:
+        users_qs = users_qs.exclude(id__in=staff_only_ids)
+
+    # Search logic (user name, email, or owned company name/GST)
     query = request.GET.get('q', '').strip()
     if query:
+        matching_company_uids = list(
+            Companies.objects.filter(
+                Q(name__icontains=query) | Q(gst__icontains=query)
+            ).values_list('user_id', flat=True)
+        )
         users_qs = users_qs.filter(
-            Q(name__icontains=query) | 
-            Q(email__icontains=query)
+            Q(name__icontains=query) |
+            Q(email__icontains=query) |
+            Q(id__in=matching_company_uids)
         )
 
     # Role filter logic
@@ -3264,8 +3280,16 @@ def app_user_list(request):
 
     # Fetch companies for sellers on this page in one query
     companies_by_user = {}
-    for comp in Companies.objects.filter(user_id__in=page_user_ids):
+    all_page_company_ids = []
+    for comp in Companies.objects.filter(user_id__in=page_user_ids).order_by('-id'):
         companies_by_user.setdefault(comp.user_id, []).append(comp)
+        all_page_company_ids.append(comp.id)
+
+    staff_counts_by_company = fetch_company_staff_counts(all_page_company_ids)
+    company_assign_map = {
+        ca.company_id: ca
+        for ca in CompanyAssignment.objects.select_related('assigned_to').filter(company_id__in=all_page_company_ids)
+    }
 
     all_page_gsts = []
     for u_id, c_list in companies_by_user.items():
@@ -3283,17 +3307,29 @@ def app_user_list(request):
     crm_mapping = {c.email.lower(): c for c in crm_customers if c.email}
 
     for h_user in page_obj:
+        comp_list = companies_by_user.get(h_user.id, [])
         if 'admin' in h_user.name.lower() or 'admin' in h_user.email.lower():
             h_user.computed_role = 'Admin'
             h_user.gst_verified = False
         else:
             h_user.computed_role = 'Seller'
-            user_gsts = [c.gst.strip().upper() for c in companies_by_user.get(h_user.id, []) if c.gst]
-            h_user.gst_verified = any(g in verified_gst_set for g in user_gsts)
+            user_gsts = [c.gst.strip().upper() for c in comp_list if c.gst]
+            h_user.gst_verified = any(
+                (g in verified_gst_set) or bool(getattr(c, 'gst_verified_at', None))
+                for c, g in ((c_obj, (c_obj.gst or '').strip().upper()) for c_obj in comp_list)
+                if g
+            )
 
-        # Map CRM employee data
+        # Map CRM employee data (prefer explicit CompanyAssignment, fallback to CRM Customer)
+        assigned_from_company = None
+        for c in comp_list:
+            ca = company_assign_map.get(c.id)
+            if ca and ca.assigned_to:
+                assigned_from_company = ca.assigned_to
+                break
+
         crm_cust = crm_mapping.get(h_user.email.lower() if h_user.email else '')
-        h_user.crm_assigned_to = crm_cust.assigned_to if crm_cust else None
+        h_user.crm_assigned_to = assigned_from_company or (crm_cust.assigned_to if crm_cust else None)
         h_user.crm_created_by = crm_cust.created_by if crm_cust else None
 
         # Attach tracker and status attributes
@@ -3306,9 +3342,11 @@ def app_user_list(request):
         h_user.welcome_whatsapp_sent = tracker.welcome_whatsapp_sent if tracker else False
         h_user.welcome_email_sent = tracker.welcome_email_sent if tracker else False
 
-        # Primary company name for display
-        comp_list = companies_by_user.get(h_user.id, [])
+        # Primary company details for display
+        h_user.company_id = comp_list[0].id if comp_list else None
         h_user.company_name = comp_list[0].name if comp_list else ""
+        h_user.company_active = is_company_active(comp_list[0].status) if comp_list else False
+        h_user.company_staff_count = sum(staff_counts_by_company.get(c.id, 0) for c in comp_list)
 
     context = {
         'page_obj': page_obj,
@@ -3510,10 +3548,22 @@ def app_customer_detail(request, customer_id):
 @user_passes_test(is_admin)
 def app_user_detail(request, user_id):
     """
-    Detailed view of an App user and all related data.
+    Detailed view of an App user and all related data (complete Company profile, Staff, GST, Assignment).
     """
+    from .services.company_service import (
+        assign_company_to_employee,
+        build_enriched_company_detail,
+        fetch_companies_by_user,
+        fetch_main_categories_list,
+        fetch_main_categories_map,
+        fetch_parent_companies_for_staff_user,
+        get_assignable_crm_employees,
+        update_company_fields_safe,
+        verify_and_sync_company_gst,
+    )
+
     h_user = get_object_or_404(HostingerUser, pk=user_id)
-    
+
     if request.method == 'POST':
         action = request.POST.get('action')
         if action == 'edit_basic':
@@ -3522,26 +3572,39 @@ def app_user_detail(request, user_id):
             h_user.save()
             messages.success(request, "Seller basic info updated successfully.")
             return redirect('app_user_detail', user_id=user_id)
-            
+
         elif action == 'edit_company':
             company_id = request.POST.get('company_id')
-            company = get_object_or_404(Companies, id=company_id, user_id=user_id)
-            company.name = request.POST.get('name')
-            company.status = int(request.POST.get('status', 0))
-            company.email = request.POST.get('email')
-            company.mobile = request.POST.get('mobile')
-            company.maincategory_id = int(request.POST.get('maincategory_id', 0))
-            company.gst = request.POST.get('gst', '')
-            company.crn = request.POST.get('crn', '')
-            company.minordervalue = int(request.POST.get('minordervalue', 0))
-            company.city = request.POST.get('city', '')
-            company.state = request.POST.get('state', '')
-            company.pincode = int(request.POST.get('pincode') or 0)
-            company.comission = int(request.POST.get('comission') or 0)
-            company.restricted_city = request.POST.get('restricted_city', '')
-            company.save()
+            get_object_or_404(Companies, id=company_id, user_id=user_id)
+            update_company_fields_safe(company_id, request.POST)
             cache.clear()
             messages.success(request, "Company details updated successfully.")
+            return redirect('app_user_detail', user_id=user_id)
+
+        elif action == 'assign_company':
+            company_id = request.POST.get('company_id')
+            get_object_or_404(Companies, id=company_id, user_id=user_id)
+            ok, msg, _ = assign_company_to_employee(
+                company_id=company_id,
+                employee_id=request.POST.get('assigned_to'),
+                company_name=request.POST.get('company_name'),
+                crm_notes=request.POST.get('crm_notes'),
+                actor=request.user,
+            )
+            if ok:
+                messages.success(request, msg)
+            else:
+                messages.error(request, msg)
+            return redirect('app_user_detail', user_id=user_id)
+
+        elif action == 'verify_gst_company':
+            company_id = request.POST.get('company_id')
+            get_object_or_404(Companies, id=company_id, user_id=user_id)
+            ok, msg, _ = verify_and_sync_company_gst(company_id, request.POST.get('gst_number'))
+            if ok:
+                messages.success(request, msg)
+            else:
+                messages.error(request, msg)
             return redirect('app_user_detail', user_id=user_id)
             
         elif action == 'edit_bank':
@@ -3627,6 +3690,16 @@ def app_user_detail(request, user_id):
             
     # Get related data from all identified tables
     companies = Companies.objects.filter(user_id=user_id)
+    raw_companies = fetch_companies_by_user(user_id)
+    main_cat_map = fetch_main_categories_map()
+    enriched_companies = [
+        build_enriched_company_detail(row, main_cat_map=main_cat_map)
+        for row in raw_companies
+    ]
+    parent_staff_companies = []
+    if not raw_companies:
+        parent_staff_companies = fetch_parent_companies_for_staff_user(user_id)
+
     # Attempt to find CRM Customer for WhatsApp Chat using Companies mobile
     crm_customer = None
     company_mobiles = [c.mobile for c in companies if c.mobile]
@@ -3650,6 +3723,10 @@ def app_user_detail(request, user_id):
     context = {
         'h_user': h_user,
         'companies': companies,
+        'enriched_companies': enriched_companies,
+        'parent_staff_companies': parent_staff_companies,
+        'main_categories': fetch_main_categories_list(),
+        'crm_employees': get_assignable_crm_employees(),
         'brands': _safe_hostinger_query(lambda: list(Brands.objects.filter(user_id=user_id)), []),
         'products': _safe_hostinger_query(lambda: list(Products.objects.filter(user_id=user_id)), []),
         'orders': _safe_hostinger_query(lambda: list(Orders.objects.filter(user_id=user_id)), []),
@@ -3880,13 +3957,223 @@ def app_brand_list(request):
 @login_required
 @user_passes_test(is_admin)
 def app_company_list(request):
-    """View to show all application companies/vendors."""
-    companies = AppCompanies.objects.all().order_by('-created_at')
-    
+    """
+    Company Management Directory for CRM Admin:
+    Shows all application companies with search/filters, GST & Staff counts,
+    full Company Profile links, and single/bulk CRM Employee assignment.
+    """
+    from django.db import connections
+    from .models import CompanyAssignment, VerifiedGST
+    from .services.company_service import (
+        _fetch_all_safe,
+        assign_company_to_employee,
+        fetch_companies_raw,
+        fetch_company_staff_counts,
+        fetch_main_categories_list,
+        fetch_main_categories_map,
+        get_assignable_crm_employees,
+        is_company_active,
+        is_purchase_allowed,
+        resolve_company_media_url,
+    )
+    from .services.order_detail_service import format_ist_str
+    from .services.product_detail_service import _to_float, _to_int
+
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action == 'assign_company':
+            cid = request.POST.get('company_id')
+            emp_id = request.POST.get('assigned_to')
+            notes = request.POST.get('crm_notes')
+            ok, msg, _ = assign_company_to_employee(
+                company_id=cid,
+                employee_id=emp_id,
+                company_name=request.POST.get('company_name'),
+                crm_notes=notes,
+                actor=request.user,
+            )
+            messages.success(request, msg) if ok else messages.error(request, msg)
+            next_url = request.POST.get('next') or request.get_full_path()
+            return redirect(next_url)
+
+        elif action == 'bulk_assign_companies':
+            company_ids = request.POST.getlist('company_ids')
+            emp_id = request.POST.get('bulk_assigned_to')
+            if not company_ids:
+                messages.warning(request, "Select at least one company to assign.")
+            else:
+                updated_count = 0
+                for cid in company_ids:
+                    ok, _, _ = assign_company_to_employee(
+                        company_id=cid,
+                        employee_id=emp_id,
+                        actor=request.user,
+                    )
+                    if ok:
+                        updated_count += 1
+                messages.success(request, f"Updated CRM assignment for {updated_count} company(s).")
+            next_url = request.POST.get('next') or request.get_full_path()
+            return redirect(next_url)
+
+    query = request.GET.get('q', '').strip()
+    status_filter = request.GET.get('status', '').strip()
+    purchase_filter = request.GET.get('purchase_mode', '').strip()
+    main_cat_filter = request.GET.get('maincategory_id', '').strip()
+    assigned_filter = request.GET.get('assigned_to', '').strip()
+
+    raw_companies = fetch_companies_raw(
+        search=query,
+        status=status_filter,
+        purchase_mode=purchase_filter,
+        maincategory_id=main_cat_filter,
+    )
+
+    all_assign_map = {
+        ca.company_id: ca
+        for ca in CompanyAssignment.objects.select_related('assigned_to').all()
+    }
+
+    if assigned_filter == 'unassigned':
+        raw_companies = [
+            c for c in raw_companies
+            if not (all_assign_map.get(c['id']) and all_assign_map[c['id']].assigned_to_id)
+        ]
+    elif assigned_filter.isdigit():
+        target_emp_id = int(assigned_filter)
+        raw_companies = [
+            c for c in raw_companies
+            if all_assign_map.get(c['id']) and all_assign_map[c['id']].assigned_to_id == target_emp_id
+        ]
+
+    total_count = len(raw_companies)
+    active_count = sum(1 for c in raw_companies if is_company_active(c.get('status')))
+    assigned_count = sum(1 for c in raw_companies if all_assign_map.get(c['id']) and all_assign_map[c['id']].assigned_to_id)
+    unassigned_count = total_count - assigned_count
+
+    paginator = Paginator(raw_companies, 20)
+    page_obj = paginator.get_page(request.GET.get('page'))
+
+    page_ids = [int(c['id']) for c in page_obj]
+    main_cat_map = fetch_main_categories_map()
+    staff_counts = fetch_company_staff_counts(page_ids)
+
+    page_gsts = [str(c.get('gst') or '').strip().upper() for c in page_obj if c.get('gst')]
+    verified_gst_set = set(VerifiedGST.objects.filter(gst_number__in=page_gsts).values_list('gst_number', flat=True))
+
+    conn = connections['hostinger_db']
+    prod_counts = {}
+    brand_counts = {}
+    if page_ids:
+        ph = ', '.join(['%s'] * len(page_ids))
+        for r in _fetch_all_safe(conn, f"SELECT company_id, COUNT(*) AS cnt FROM products WHERE company_id IN ({ph}) GROUP BY company_id", page_ids):
+            prod_counts[int(r['company_id'])] = int(r['cnt'] or 0)
+        for r in _fetch_all_safe(conn, f"SELECT company_id, COUNT(*) AS cnt FROM brands WHERE company_id IN ({ph}) GROUP BY company_id", page_ids):
+            brand_counts[int(r['company_id'])] = int(r['cnt'] or 0)
+
+    companies = []
+    for c in page_obj:
+        cid = int(c['id'])
+        mid = _to_int(c.get('maincategory_id'), 0)
+        gst_val = str(c.get('gst') or '').strip().upper()
+        ca = all_assign_map.get(cid)
+        companies.append({
+            'id': cid,
+            'name': c.get('name') or f"Company #{cid}",
+            'user_id': _to_int(c.get('user_id'), 0),
+            'owner_name': c.get('owner_name') or '',
+            'email': c.get('email') or '-',
+            'mobile': c.get('mobile') or '-',
+            'logo_url': resolve_company_media_url(c.get('logo')),
+            'main_category_name': main_cat_map.get(mid, f"Category #{mid}" if mid else "Not Set"),
+            'gst': gst_val or '-',
+            'gst_legal_name': c.get('gst_legal_name') or '',
+            'gst_verified': bool(c.get('gst_verified_at')) or (gst_val in verified_gst_set),
+            'city': c.get('city') or '',
+            'state': c.get('state') or '',
+            'pincode': c.get('pincode') or '',
+            'minordervalue': _to_float(c.get('minordervalue'), 0.0),
+            'comission': _to_float(c.get('comission'), 0.0),
+            'is_active': is_company_active(c.get('status')),
+            'is_purchasable': is_purchase_allowed(c.get('allow_purchase')),
+            'staff_count': staff_counts.get(cid, 0),
+            'products_count': prod_counts.get(cid, 0),
+            'brands_count': brand_counts.get(cid, 0),
+            'assigned_to': ca.assigned_to if ca else None,
+            'assigned_to_id': ca.assigned_to_id if ca else None,
+            'created_at_ist': format_ist_str(c.get('created_at')) if c.get('created_at') else '-',
+        })
+
     context = {
         'companies': companies,
+        'page_obj': page_obj,
+        'main_categories': fetch_main_categories_list(),
+        'crm_employees': get_assignable_crm_employees(),
+        'query': query,
+        'selected_status': status_filter,
+        'selected_purchase_mode': purchase_filter,
+        'selected_maincategory_id': main_cat_filter,
+        'selected_assigned_to': assigned_filter,
+        'total_count': total_count,
+        'active_count': active_count,
+        'assigned_count': assigned_count,
+        'unassigned_count': unassigned_count,
     }
     return render(request, 'core/app_company_list.html', context)
+
+
+@login_required
+@user_passes_test(is_admin)
+def app_company_detail(request, company_id):
+    """
+    Dedicated full Company Profile in CRM showing every company field, complete GST profile,
+    Company Staff Members (hidden from top-level Sellers list), Brands, Bank Details, Audit Logs,
+    and CRM Employee Assignment.
+    """
+    from .services.company_service import (
+        assign_company_to_employee,
+        build_enriched_company_detail,
+        fetch_main_categories_list,
+        fetch_single_company_raw,
+        get_assignable_crm_employees,
+        update_company_fields_safe,
+        verify_and_sync_company_gst,
+    )
+
+    company_row = fetch_single_company_raw(company_id)
+    if not company_row:
+        raise Http404("Company not found")
+
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action == 'assign_company':
+            ok, msg, _ = assign_company_to_employee(
+                company_id=company_id,
+                employee_id=request.POST.get('assigned_to'),
+                company_name=company_row.get('name'),
+                crm_notes=request.POST.get('crm_notes'),
+                actor=request.user,
+            )
+            messages.success(request, msg) if ok else messages.error(request, msg)
+            return redirect('app_company_detail', company_id=company_id)
+
+        elif action == 'edit_company':
+            update_company_fields_safe(company_id, request.POST)
+            cache.clear()
+            messages.success(request, "Company details updated successfully.")
+            return redirect('app_company_detail', company_id=company_id)
+
+        elif action == 'verify_gst_company':
+            ok, msg, _ = verify_and_sync_company_gst(company_id, request.POST.get('gst_number'))
+            messages.success(request, msg) if ok else messages.error(request, msg)
+            return redirect('app_company_detail', company_id=company_id)
+
+    company_detail = build_enriched_company_detail(company_row)
+    context = {
+        'cd': company_detail,
+        'main_categories': fetch_main_categories_list(),
+        'crm_employees': get_assignable_crm_employees(),
+    }
+    return render(request, 'core/app_company_detail.html', context)
 
 
 @login_required
@@ -5053,22 +5340,12 @@ def verify_gst_ajax(request):
                 pass
                 
         elif company_id:
-            try:
-                company = Companies.objects.get(id=company_id)
-                if gst_data.get('legal_name'):
-                    company.name = gst_data['trade_name'] or gst_data['legal_name']
-                if gst_data.get('city'):
-                    company.city = gst_data['city']
-                if gst_data.get('state'):
-                    company.state = gst_data['state']
-                if gst_data.get('pincode'):
-                    try:
-                        company.pincode = int(gst_data['pincode'])
-                    except (ValueError, TypeError):
-                        pass
-                company.save()
-            except Companies.DoesNotExist:
-                pass
+            from .services.company_service import verify_and_sync_company_gst
+            verify_and_sync_company_gst(
+                company_id,
+                gst_number,
+                verifier_fn=lambda _g: (True, gst_data, None),
+            )
         
         html_response = f"""
         <div class="alert alert-success mt-2 mb-0 p-2">

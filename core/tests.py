@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone as dt_timezone
 from unittest.mock import patch
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
 from authentication.models import User
@@ -459,3 +459,305 @@ class BuyerGstSyncTests(TestCase):
             self.assertTrue(local_c.is_gst_verified)
             self.assertEqual(local_c.gst_number, '08AAACA3622K1ZV')
             self.assertEqual(local_c.company_name, 'APEX PAINTS')
+
+
+class CompanyProfileStaffAndAssignmentTests(TransactionTestCase):
+    databases = {'default', 'hostinger_db'}
+
+    def _create_hostinger_tables(self):
+        from django.db import connections
+        conn = connections['hostinger_db']
+        ddl = """
+                DROP TABLE IF EXISTS company_audit_logs;
+                DROP TABLE IF EXISTS seller_staff;
+                DROP TABLE IF EXISTS seller_roles;
+                DROP TABLE IF EXISTS main_categories;
+                DROP TABLE IF EXISTS brands;
+                DROP TABLE IF EXISTS bank_details;
+                DROP TABLE IF EXISTS products;
+                DROP TABLE IF EXISTS orderdetail;
+                DROP TABLE IF EXISTS orders;
+                DROP TABLE IF EXISTS wallet;
+                DROP TABLE IF EXISTS credits;
+                DROP TABLE IF EXISTS faqs;
+                DROP TABLE IF EXISTS pages;
+                DROP TABLE IF EXISTS tickets;
+                DROP TABLE IF EXISTS shade_cards;
+                DROP TABLE IF EXISTS advertisements;
+                DROP TABLE IF EXISTS Admin;
+                DROP TABLE IF EXISTS companies;
+                DROP TABLE IF EXISTS users;
+
+                CREATE TABLE users (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT,
+                    email TEXT,
+                    email_verified_at TEXT,
+                    password TEXT,
+                    remember_token TEXT,
+                    created_at TEXT,
+                    updated_at TEXT
+                );
+                CREATE TABLE Admin (
+                    id INTEGER PRIMARY KEY,
+                    attribute TEXT,
+                    value TEXT,
+                    usedin TEXT,
+                    created_at TEXT,
+                    updated_at TEXT
+                );
+                CREATE TABLE main_categories (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT,
+                    title TEXT,
+                    image TEXT,
+                    status INTEGER,
+                    created_at TEXT,
+                    updated_at TEXT,
+                    sequence INTEGER
+                );
+                CREATE TABLE companies (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT,
+                    status TEXT,
+                    created_at TEXT,
+                    updated_at TEXT,
+                    user_id INTEGER,
+                    email TEXT,
+                    mobile TEXT,
+                    maincategory_id INTEGER,
+                    gst TEXT,
+                    gst_legal_name TEXT,
+                    gst_trade_name TEXT,
+                    gst_status TEXT,
+                    gst_taxpayer_type TEXT,
+                    gst_registration_date TEXT,
+                    gst_constitution TEXT,
+                    gst_nature_of_business TEXT,
+                    gst_state_jurisdiction TEXT,
+                    gst_central_jurisdiction TEXT,
+                    gst_einvoice_status TEXT,
+                    gst_cancellation_date TEXT,
+                    gst_last_updated_date TEXT,
+                    gst_verified_at TEXT,
+                    gst_provider TEXT,
+                    gst_address_details TEXT,
+                    gst_raw_payload TEXT,
+                    crn TEXT,
+                    minordervalue REAL,
+                    photo TEXT,
+                    logo TEXT,
+                    city TEXT,
+                    state TEXT,
+                    pincode TEXT,
+                    address TEXT,
+                    comission REAL,
+                    allow_purchase INTEGER,
+                    restricted_city TEXT
+                );
+                CREATE TABLE seller_roles (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT,
+                    label TEXT
+                );
+                CREATE TABLE seller_staff (
+                    id INTEGER PRIMARY KEY,
+                    company_id INTEGER,
+                    user_id INTEGER,
+                    seller_role_id INTEGER,
+                    invited_by INTEGER,
+                    is_active INTEGER,
+                    activated_at TEXT,
+                    deactivated_at TEXT,
+                    created_at TEXT
+                );
+                CREATE TABLE brands (
+                    id INTEGER PRIMARY KEY,
+                    company_id INTEGER,
+                    name TEXT,
+                    status INTEGER,
+                    created_at TEXT,
+                    updated_at TEXT,
+                    user_id INTEGER,
+                    mid INTEGER,
+                    category_id INTEGER,
+                    image TEXT,
+                    trademarkno TEXT,
+                    file TEXT,
+                    type TEXT,
+                    adminresponse TEXT
+                );
+                CREATE TABLE bank_details (
+                    id INTEGER PRIMARY KEY,
+                    accountholder TEXT,
+                    accountno TEXT,
+                    bankname TEXT,
+                    branch TEXT,
+                    ifsc TEXT,
+                    isprimary TEXT,
+                    user_id INTEGER,
+                    status TEXT,
+                    created_at TEXT,
+                    updated_at TEXT,
+                    company_id INTEGER
+                );
+                CREATE TABLE products (
+                    id INTEGER PRIMARY KEY,
+                    company_id INTEGER,
+                    user_id INTEGER,
+                    status TEXT
+                );
+                CREATE TABLE orderdetail (
+                    id INTEGER PRIMARY KEY,
+                    order_id INTEGER,
+                    company_id INTEGER
+                );
+                CREATE TABLE orders (
+                    id INTEGER PRIMARY KEY,
+                    orderno TEXT,
+                    grandtotal REAL,
+                    seller_id INTEGER,
+                    user_id INTEGER,
+                    created_at TEXT
+                );
+                CREATE TABLE wallet (id INTEGER PRIMARY KEY, user_id INTEGER);
+                CREATE TABLE credits (id INTEGER PRIMARY KEY, user_id INTEGER);
+                CREATE TABLE faqs (id INTEGER PRIMARY KEY, user_id INTEGER);
+                CREATE TABLE pages (id INTEGER PRIMARY KEY, user_id INTEGER);
+                CREATE TABLE tickets (id INTEGER PRIMARY KEY, user_id INTEGER);
+                CREATE TABLE shade_cards (id INTEGER PRIMARY KEY, user_id INTEGER);
+                CREATE TABLE advertisements (id INTEGER PRIMARY KEY, user_id INTEGER);
+                CREATE TABLE company_audit_logs (
+                    id INTEGER PRIMARY KEY,
+                    company_id INTEGER,
+                    actor_name TEXT,
+                    actor_role TEXT,
+                    action_type TEXT,
+                    title TEXT,
+                    description TEXT,
+                    created_at TEXT
+                );
+
+                INSERT INTO main_categories (id, name, title, image, status, sequence)
+                VALUES (2, 'Paint & Distemper', 'Paint & Distemper', '', 1, 1);
+
+                INSERT INTO users (id, name, email, created_at, updated_at) VALUES
+                (1106, 'Manoram Owner', 'manorampaints@gmail.com', '2026-12-21 08:45:00', '2026-12-21 13:12:00'),
+                (1107, 'Sagar Staff Member', 'sagar.staff@manoram.in', '2026-12-21 13:38:00', '2026-12-21 13:38:00');
+
+                INSERT INTO companies (
+                    id, name, status, created_at, updated_at, user_id, email, mobile, maincategory_id,
+                    gst, gst_legal_name, gst_trade_name, gst_status, gst_taxpayer_type,
+                    gst_registration_date, gst_constitution, gst_nature_of_business,
+                    gst_state_jurisdiction, gst_central_jurisdiction, gst_einvoice_status,
+                    gst_verified_at, gst_provider, gst_address_details,
+                    crn, minordervalue, logo, city, state, pincode, address, comission, allow_purchase, restricted_city
+                ) VALUES (
+                    42, 'Manoram Paints', '1', '2026-12-21 09:02:00', '2026-12-21 13:12:00',
+                    1106, 'manorampaints@gmail.com', '9826429465', 2,
+                    '23AAFCM6993E1ZB', 'MANORAM PAINTS PRIVATE LIMITED', 'MANORAM PAINTS',
+                    'Active', 'Regular', '2018-04-01', 'Private Limited Company',
+                    'Manufacturer, Wholesale Business', 'Indore Circle 2', 'Bhopal CGST',
+                    'Yes', '2026-12-21 13:00:00', 'sprintverify',
+                    '{"full": "Plot 12, Sector B, Sanwer Road, INDORE, MADHYA PRADESH - 452010"}',
+                    'CRN123', 9999.0, 'product/manoram.png', 'INDORE', 'MADHYA PRADESH', '452010',
+                    'Plot 12, Sector B, Sanwer Road', 33.33, 1, ''
+                );
+
+                INSERT INTO seller_roles (id, name, label) VALUES (1, 'seller_manager', 'Branch Manager');
+                INSERT INTO seller_staff (id, company_id, user_id, seller_role_id, invited_by, is_active, activated_at, created_at)
+                VALUES (10, 42, 1107, 1, 1106, 1, '2026-12-21 14:00:00', '2026-12-21 13:38:00');
+                INSERT INTO brands (id, company_id, name, status, user_id, mid, category_id, image, trademarkno, type)
+                VALUES (5, 42, 'Manoram Ultra', 1, 1106, 2, 10, '', 'TM9988', 'registered');
+        """
+        with conn.cursor() as cur:
+            for stmt in ddl.split(';'):
+                if stmt.strip():
+                    cur.execute(stmt.strip())
+
+    def test_sellers_hides_staff_while_company_profile_shows_full_details_and_assignment(self):
+        from authentication.models import Notification, User
+        from core.models import CompanyAssignment
+        from core.services.company_service import is_company_active, update_company_fields_safe
+
+        self._create_hostinger_tables()
+        self.assertTrue(is_company_active('1'))
+        self.assertTrue(is_company_active('active'))
+        self.assertFalse(is_company_active('0'))
+
+        admin_user = User.objects.create_superuser(username='crmadmin', email='admin@crm.in', password='pw', role='admin')
+        emp_user = User.objects.create_user(
+            username='emp_rohit',
+            first_name='Rohit',
+            last_name='Sharma',
+            email='rohit@crm.in',
+            password='pw',
+            role='employee',
+            is_employee_active=True,
+        )
+
+        # 1. CRM Sellers list hides staff (#1107 / Sagar Staff Member) and shows owner (#1106 / Manoram Paints)
+        self.client.force_login(admin_user)
+        sellers_resp = self.client.get(reverse('app_user_list'))
+        self.assertEqual(sellers_resp.status_code, 200)
+        sellers_html = sellers_resp.content.decode('utf-8')
+        self.assertIn('Manoram Paints', sellers_html)
+        self.assertNotIn('Sagar Staff Member', sellers_html)
+        self.assertNotIn('#1107', sellers_html)
+
+        # 2. Seller detail Companies tab & Dedicated Company Profile show ALL details + staff member + float commission
+        seller_detail_resp = self.client.get(reverse('app_user_detail', args=[1106]))
+        self.assertEqual(seller_detail_resp.status_code, 200)
+        seller_detail_html = seller_detail_resp.content.decode('utf-8')
+        self.assertIn('Paint &amp; Distemper', seller_detail_html)
+        self.assertIn('33.33%', seller_detail_html)
+        self.assertIn('MANORAM PAINTS PRIVATE LIMITED', seller_detail_html)
+        self.assertIn('Sagar Staff Member', seller_detail_html)
+        self.assertIn('#1107', seller_detail_html)
+        self.assertIn('Branch Manager', seller_detail_html)
+
+        comp_detail_resp = self.client.get(reverse('app_company_detail', args=[42]))
+        self.assertEqual(comp_detail_resp.status_code, 200)
+        comp_detail_html = comp_detail_resp.content.decode('utf-8')
+        self.assertIn('MANORAM PAINTS PRIVATE LIMITED', comp_detail_html)
+        self.assertIn('Sagar Staff Member', comp_detail_html)
+        self.assertIn('#1107', comp_detail_html)
+        self.assertIn('Indore Circle 2', comp_detail_html)
+
+        # 3. Edit company preserves float commission 12.50 without crashing
+        ok = update_company_fields_safe(42, {
+            'name': 'Manoram Paints',
+            'status': '1',
+            'allow_purchase': '1',
+            'minordervalue': '5000.50',
+            'comission': '12.50',
+            'maincategory_id': '2',
+            'city': 'INDORE',
+            'state': 'MADHYA PRADESH',
+            'pincode': '452010',
+        })
+        self.assertTrue(ok)
+
+        # 4. Bulk assign company to CRM employee from Company Management & verify employee portal access
+        assign_resp = self.client.post(reverse('app_company_list'), {
+            'action': 'bulk_assign_companies',
+            'company_ids': ['42'],
+            'bulk_assigned_to': str(emp_user.id),
+        })
+        self.assertEqual(assign_resp.status_code, 302)
+        ca = CompanyAssignment.objects.get(company_id=42)
+        self.assertEqual(ca.assigned_to_id, emp_user.id)
+        self.assertTrue(Notification.objects.filter(recipient=emp_user, url='/employee/companies/42/').exists())
+
+        # 5. Assigned CRM employee sees assigned company & staff but NOT confidential commission
+        self.client.force_login(emp_user)
+        emp_list = self.client.get(reverse('employee_portal:assigned_company_list'))
+        self.assertEqual(emp_list.status_code, 200)
+        self.assertIn('Manoram Paints', emp_list.content.decode('utf-8'))
+
+        emp_detail = self.client.get(reverse('employee_portal:assigned_company_detail', args=[42]))
+        self.assertEqual(emp_detail.status_code, 200)
+        emp_detail_html = emp_detail.content.decode('utf-8')
+        self.assertIn('Sagar Staff Member', emp_detail_html)
+        self.assertIn('MANORAM PAINTS PRIVATE LIMITED', emp_detail_html)
+        self.assertNotIn('12.50%', emp_detail_html)

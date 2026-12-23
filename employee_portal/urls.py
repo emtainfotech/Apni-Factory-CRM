@@ -35,6 +35,10 @@ urlpatterns = [
     # Orders (synced from hostinger)
     path('orders/', views.order_list, name='order_list'),
     path('orders/<int:order_id>/', views.order_detail, name='order_detail'),
+
+    # Assigned Companies
+    path('companies/', views.assigned_company_list, name='assigned_company_list'),
+    path('companies/<int:company_id>/', views.assigned_company_detail, name='assigned_company_detail'),
     
     # Invoices (marketing invoices)
     path('invoices/', views.invoice_list, name='invoice_list'),

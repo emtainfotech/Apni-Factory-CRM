@@ -6,12 +6,15 @@
                 {{ h_user.name|slice:":1"|upper }}
             </div>
             <div>
-                <a class="fw-bold text-body-emphasis text-decoration-none d-block" href="{% url 'app_user_detail' h_user.id %}">
+                <a class="fw-bold text-body-emphasis text-decoration-none d-block" href="{% if h_user.company_id %}{% url 'app_company_detail' h_user.company_id %}{% else %}{% url 'app_user_detail' h_user.id %}{% endif %}">
                     {% if h_user.company_name %}{{ h_user.company_name }}{% else %}{{ h_user.name }}{% endif %}
                 </a>
                 <div class="text-body-quaternary fs-10">
                     {% if h_user.company_name %}<span class="me-1"><i class="fas fa-user-circle me-1"></i>{{ h_user.name }}</span>&bull; {% endif %}
-                    <span>DB ID: #{{ h_user.id }}</span>
+                    <span>Owner ID: #{{ h_user.id }}</span>
+                    {% if h_user.company_id %}
+                    &bull; <a href="{% url 'app_company_detail' h_user.company_id %}" class="text-info text-decoration-none">Company #{{ h_user.company_id }}</a>
+                    {% endif %}
                 </div>
             </div>
         </div>

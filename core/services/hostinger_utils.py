@@ -10,6 +10,12 @@ class SchemaSafeRow:
     def __getattr__(self, name):
         return self._data.get(name)
 
+    def __getitem__(self, name):
+        return self._data.get(name)
+
+    def __contains__(self, name):
+        return name in self._data
+
     def get(self, name, default=None):
         return self._data.get(name, default)
 
