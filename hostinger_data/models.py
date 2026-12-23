@@ -173,17 +173,24 @@ class Companies(models.Model):
     created_at = models.DateTimeField(blank=True, null=True)
     updated_at = models.DateTimeField(blank=True, null=True)
     user_id = models.IntegerField()
-    email = models.CharField(max_length=50)
-    mobile = models.CharField(max_length=20)
+    email = models.CharField(max_length=255)
+    mobile = models.CharField(max_length=255)
     maincategory_id = models.IntegerField()
-    gst = models.CharField(max_length=20)
-    crn = models.CharField(max_length=20)
-    minordervalue = models.IntegerField()
+    gst = models.CharField(max_length=255)
+    gst_legal_name = models.CharField(max_length=255, blank=True, null=True)
+    gst_trade_name = models.CharField(max_length=255, blank=True, null=True)
+    gst_status = models.CharField(max_length=60, blank=True, null=True)
+    gst_einvoice_status = models.CharField(max_length=60, blank=True, null=True)
+    crn = models.CharField(max_length=255)
+    minordervalue = models.FloatField()
     photo = models.TextField(blank=True, null=True)
-    city = models.CharField(max_length=20)
-    state = models.CharField(max_length=30)
-    pincode = models.IntegerField()
-    comission = models.IntegerField()
+    logo = models.CharField(max_length=255, blank=True, null=True)
+    city = models.CharField(max_length=100)
+    state = models.CharField(max_length=100)
+    pincode = models.CharField(max_length=255)
+    address = models.TextField(blank=True, null=True)
+    comission = models.FloatField()
+    allow_purchase = models.BooleanField(default=True)
     restricted_city = models.TextField(blank=True, null=True)
 
     class Meta:
@@ -487,7 +494,8 @@ class OrderdetailOld(models.Model):
 
 
 class Orders(models.Model):
-    orderno = models.CharField(max_length=50)
+    parent_order_id = models.BigIntegerField(blank=True, null=True)
+    orderno = models.CharField(max_length=255)
     customer_id = models.IntegerField()
     user_id = models.IntegerField()
     address = models.TextField()
@@ -498,6 +506,8 @@ class Orders(models.Model):
     taxdetail = models.TextField()
     taxamount = models.FloatField()
     grandtotal = models.FloatField(db_comment='net+tax')
+    payment_status = models.CharField(max_length=32, blank=True, null=True)
+    paid_at = models.DateTimeField(blank=True, null=True)
     created_at = models.DateTimeField()
     updated_at = models.DateTimeField()
 
@@ -657,15 +667,19 @@ class Products(models.Model):
     slug = models.CharField(unique=True, max_length=255)
     title = models.CharField(max_length=255)
     image = models.CharField(max_length=255, blank=True, null=True)
+    home_image = models.CharField(max_length=255, blank=True, null=True)
+    show_on_home = models.BooleanField(default=False)
     description = models.TextField()
     multipleimages = models.TextField(blank=True, null=True)
     status = models.IntegerField()
+    approval_status = models.CharField(max_length=32, blank=True, null=True)
+    has_gst_included = models.BooleanField(default=False)
     created_at = models.DateTimeField(blank=True, null=True)
     updated_at = models.DateTimeField(blank=True, null=True)
     brand_id = models.IntegerField()
     user_id = models.IntegerField()
     hsncode = models.CharField(max_length=20)
-    tax = models.IntegerField()
+    tax = models.FloatField()
 
     class Meta:
         managed = False
@@ -811,7 +825,18 @@ class Tickets(models.Model):
 
 
 class Transections(models.Model):
+    payment_ref = models.CharField(max_length=64, blank=True, null=True)
+    gateway_name = models.CharField(max_length=32, blank=True, null=True)
+    gateway_order_id = models.CharField(max_length=64, blank=True, null=True)
+    gateway_payment_id = models.CharField(max_length=64, blank=True, null=True)
+    amount = models.FloatField(blank=True, null=True)
+    currency = models.CharField(max_length=10, blank=True, null=True)
+    verification_status = models.CharField(max_length=20, blank=True, null=True)
+    reconciliation_status = models.CharField(max_length=20, blank=True, null=True)
+    failure_code = models.CharField(max_length=64, blank=True, null=True)
+    failure_reason = models.TextField(blank=True, null=True)
     order_id = models.IntegerField()
+    parent_order_id = models.BigIntegerField(blank=True, null=True)
     order_no = models.CharField(max_length=200)
     customer_id = models.IntegerField()
     user_id = models.IntegerField()
@@ -890,3 +915,133 @@ class Wishlist(models.Model):
     class Meta:
         managed = False
         db_table = 'wishlist'
+
+
+class SellerSettlements(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    settlement_ref = models.CharField(max_length=64)
+    parent_order_id = models.BigIntegerField(blank=True, null=True)
+    order_id = models.BigIntegerField()
+    seller_invoice_no = models.CharField(max_length=100, blank=True, null=True)
+    seller_user_id = models.BigIntegerField()
+    company_id = models.BigIntegerField(blank=True, null=True)
+    gross_order_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    commission_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    commission_gst_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    tcs_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    commission_invoice_no = models.CharField(max_length=64, blank=True, null=True)
+    commission_invoice_id = models.BigIntegerField(blank=True, null=True)
+    commission_invoice_sent_at = models.DateTimeField(blank=True, null=True)
+    wallet_id = models.BigIntegerField(blank=True, null=True)
+    total_platform_deduction = models.DecimalField(max_digits=12, decimal_places=2)
+    net_seller_payable = models.DecimalField(max_digits=12, decimal_places=2)
+    disputed_hold_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    approved_return_deduction = models.DecimalField(max_digits=12, decimal_places=2)
+    payable_after_returns = models.DecimalField(max_digits=12, decimal_places=2)
+    has_active_return = models.BooleanField(default=False)
+    settlement_status = models.CharField(max_length=24)
+    hold_until = models.DateTimeField(blank=True, null=True)
+    dispatched_at = models.DateTimeField(blank=True, null=True)
+    payout_due_at = models.DateTimeField(blank=True, null=True)
+    payout_reference = models.CharField(max_length=100, blank=True, null=True)
+    payout_mode = models.CharField(max_length=48, blank=True, null=True)
+    processed_at = models.DateTimeField(blank=True, null=True)
+    processed_by_user_id = models.BigIntegerField(blank=True, null=True)
+    notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(blank=True, null=True)
+    updated_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'seller_settlements'
+
+
+class SellerFulfilments(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    fulfilment_ref = models.CharField(max_length=64)
+    parent_order_id = models.BigIntegerField(blank=True, null=True)
+    order_id = models.BigIntegerField()
+    seller_user_id = models.BigIntegerField()
+    customer_id = models.BigIntegerField(blank=True, null=True)
+    company_id = models.BigIntegerField(blank=True, null=True)
+    transporter_name = models.CharField(max_length=255, blank=True, null=True)
+    transporter_contact = models.CharField(max_length=64, blank=True, null=True)
+    lr_number = models.CharField(max_length=100, blank=True, null=True)
+    ewaybill_no = models.CharField(max_length=100, blank=True, null=True)
+    seller_invoice_no = models.CharField(max_length=100, blank=True, null=True)
+    dispatched_at = models.DateTimeField(blank=True, null=True)
+    fulfilment_status = models.CharField(max_length=32)
+    dispute_status = models.CharField(max_length=32)
+    created_at = models.DateTimeField(blank=True, null=True)
+    updated_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'seller_fulfilments'
+
+
+class ReturnRequests(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    rma_number = models.CharField(max_length=40)
+    order_id = models.BigIntegerField()
+    parent_order_id = models.BigIntegerField(blank=True, null=True)
+    orderno = models.CharField(max_length=64)
+    customer_id = models.BigIntegerField(blank=True, null=True)
+    seller_user_id = models.BigIntegerField(blank=True, null=True)
+    company_id = models.BigIntegerField(blank=True, null=True)
+    return_type = models.CharField(max_length=24)
+    reason_code = models.CharField(max_length=64, blank=True, null=True)
+    reason_label = models.CharField(max_length=255, blank=True, null=True)
+    responsibility_type = models.CharField(max_length=48, blank=True, null=True)
+    status = models.CharField(max_length=48)
+    freight_payer = models.CharField(max_length=32, blank=True, null=True)
+    requested_at = models.DateTimeField(blank=True, null=True)
+    total_return_qty = models.IntegerField(default=0)
+    total_tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_return_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    created_at = models.DateTimeField(blank=True, null=True)
+    updated_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'return_requests'
+
+
+class Invoices(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    invoice_no = models.CharField(max_length=64)
+    linked_seller_invoice_no = models.CharField(max_length=100, blank=True, null=True)
+    invoice_type = models.CharField(max_length=36)
+    order_id = models.BigIntegerField(blank=True, null=True)
+    settlement_id = models.BigIntegerField(blank=True, null=True)
+    seller_user_id = models.BigIntegerField(blank=True, null=True)
+    customer_id = models.BigIntegerField(blank=True, null=True)
+    company_id = models.BigIntegerField(blank=True, null=True)
+    issuer_type = models.CharField(max_length=16)
+    total_tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    status = models.CharField(max_length=24)
+    issued_at = models.DateTimeField(blank=True, null=True)
+    created_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'invoices'
+
+
+class FieldAgents(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    user_id = models.BigIntegerField(blank=True, null=True)
+    agent_code = models.CharField(max_length=40)
+    name = models.CharField(max_length=255)
+    email = models.CharField(max_length=255, blank=True, null=True)
+    mobile = models.CharField(max_length=20, blank=True, null=True)
+    territory = models.CharField(max_length=255, blank=True, null=True)
+    status = models.CharField(max_length=24)
+    kyc_status = models.CharField(max_length=24)
+    contract_status = models.CharField(max_length=24)
+    created_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'field_agents'

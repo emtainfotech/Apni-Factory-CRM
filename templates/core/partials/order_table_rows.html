@@ -6,42 +6,53 @@
         </a>
         <small class="text-body-quaternary fs-10">DB ID: #{{ order.id }}</small>
     </td>
-    
+
     <td>
         <div class="d-flex flex-column">
-            <span class="badge bg-primary-subtle text-primary fs-11 w-fit-content mb-1">
-                <span class="fas fa-user me-1"></span>User ID: #{{ order.user_id }}
+            <span class="fw-semibold text-body-highlight fs-10">
+                <span class="fas fa-user text-info me-1"></span>{{ order.buyer_name|default:"Buyer" }} (#{{ order.customer_id|default:"-" }})
             </span>
-            {% if order.customer_id %}
-            <span class="badge bg-info-subtle text-info fs-11 w-fit-content">
-                <span class="fas fa-fingerprint me-1"></span>Cust ID: #{{ order.customer_id }}
-            </span>
+            {% if order.buyer_mobile %}
+            <span class="fs-11 text-body-secondary">{{ order.buyer_mobile }}</span>
             {% endif %}
+            <span class="fs-11 text-body-tertiary mt-1">
+                <span class="fas fa-industry me-1"></span>{{ order.seller_company_name|default:order.seller_user_name|default:"Seller" }} (#{{ order.user_id }})
+            </span>
         </div>
     </td>
-    
+
     <td>
         <div class="text-body-highlight fw-medium fs-10" title="{{ order.formatted_address }}">
             <span class="fas fa-map-marker-alt text-body-tertiary me-1"></span>
             {{ order.formatted_address|truncatechars:70 }}
         </div>
     </td>
-    
-    <td class="text-end fw-bold text-body-highlight fs-9">
-        ₹{{ order.grandtotal|floatformat:2 }}
+
+    <td class="text-end">
+        <div class="fw-bold text-body-highlight fs-9">₹{{ order.grandtotal|floatformat:2 }}</div>
+        <div class="fs-11 text-body-tertiary">Net ₹{{ order.netamount|floatformat:2 }}</div>
     </td>
-    
+
     <td class="text-center">
-        <span class="badge badge-phoenix fs-10 badge-phoenix-{% if 'success' in order.current_status|lower or 'delivered' in order.current_status|lower or 'completed' in order.current_status|lower %}success{% elif 'cancel' in order.current_status|lower or 'fail' in order.current_status|lower %}danger{% elif 'pending' in order.current_status|lower %}warning{% else %}info{% endif %}">
+        <span class="badge badge-phoenix fs-10 badge-phoenix-{% if order.payment_bucket == 'paid' %}success{% elif order.payment_bucket == 'failed' %}danger{% elif order.payment_bucket == 'cancelled' %}secondary{% else %}warning{% endif %}">
+            {{ order.payment_label }}
+        </span>
+        {% if order.txn_method %}
+        <div class="fs-11 text-body-tertiary mt-1 text-uppercase">{{ order.txn_method }}</div>
+        {% endif %}
+    </td>
+
+    <td class="text-center">
+        <span class="badge badge-phoenix fs-10 badge-phoenix-{% if order.pipeline_bucket == 'delivered' %}success{% elif order.pipeline_bucket == 'cancelled' or order.payment_bucket == 'failed' %}danger{% elif order.pipeline_bucket == 'received' or order.payment_bucket == 'pending' %}warning{% else %}info{% endif %}">
             <span class="fas fa-circle me-1 fs-11"></span>{{ order.current_status }}
         </span>
     </td>
-    
+
     <td class="fs-10 text-body-tertiary">
         <div>{{ order.created_at|date:"d M Y" }}</div>
         <div class="fs-11 text-body-quaternary">{{ order.created_at|date:"H:i" }} IST</div>
     </td>
-    
+
     <td class="text-end pe-4">
         <a href="{% url 'order_detail' order.id %}" class="btn btn-sm btn-phoenix-secondary" title="View Full Details">
             <i class="fas fa-eye me-1 fs-10"></i>Details
@@ -50,7 +61,7 @@
 </tr>
 {% empty %}
 <tr>
-    <td colspan="7" class="text-center py-5 text-body-tertiary">
+    <td colspan="8" class="text-center py-5 text-body-tertiary">
         <span class="fas fa-box-open fa-3x mb-3 text-body-quaternary d-block"></span>
         <p class="mb-0 fs-9">No orders found matching criteria.</p>
     </td>

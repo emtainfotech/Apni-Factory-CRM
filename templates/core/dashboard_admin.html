@@ -161,51 +161,99 @@
     <div class="mb-5">
         <h4 class="dashboard-section-title"><span class="fas fa-cubes me-2 text-primary"></span>App Dashboard</h4>
         
-        <!-- Row 1: Sales & Orders -->
+        <!-- Row 1: Sales & Orders (Spec 3.1 Paid Filter + Failed / Pending / Cancelled Breakdown) -->
         <div class="mb-4">
-            <h5 class="dashboard-column-title"><span class="fas fa-chart-line text-primary"></span>Sales & Orders</h5>
-            <div class="row g-3">
+            <h5 class="dashboard-column-title"><span class="fas fa-chart-line text-primary"></span>Sales, Payments &amp; Orders</h5>
+            <div class="row g-3 mb-3">
                 <div class="col-12 col-sm-6 col-lg-3">
-                    <a href="{% url 'order_list' %}" class="premium-dashboard-card card-accent-cobalt">
+                    <a href="{% url 'order_list' %}?payment=paid" class="premium-dashboard-card card-accent-emerald">
                         <div class="card-body d-flex align-items-center justify-content-between p-3">
                             <div>
-                                <span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block mb-1">Sales Volume</span>
-                                <h3 class="mb-0 fw-bolder">₹{{ total_sales|floatformat:2 }}</h3>
+                                <span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block mb-1">Successful Payments (Paid)</span>
+                                <h3 class="mb-1 fw-bolder text-success">₹{{ total_sales|floatformat:2 }}</h3>
+                                <span class="fs-11 text-body-secondary fw-semibold">{{ order_metrics.paid_orders_count|default:0 }} Paid Order(s) &bull; AOV ₹{{ order_metrics.aov|floatformat:2 }}</span>
                             </div>
-                            <div class="card-icon-wrapper cobalt-icon"><span class="fas fa-wallet"></span></div>
+                            <div class="card-icon-wrapper emerald-icon"><span class="fas fa-check-circle"></span></div>
                         </div>
                     </a>
                 </div>
                 <div class="col-12 col-sm-6 col-lg-3">
-                    <a href="{% url 'order_list' %}?status=processing" class="premium-dashboard-card card-accent-emerald">
+                    <a href="{% url 'order_list' %}?payment=failed" class="premium-dashboard-card card-accent-crimson">
                         <div class="card-body d-flex align-items-center justify-content-between p-3">
                             <div>
-                                <span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block mb-1">Active Orders</span>
-                                <h3 class="mb-0 fw-bolder">{{ active_orders_count }}</h3>
+                                <span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block mb-1">Failed Payments</span>
+                                <h3 class="mb-1 fw-bolder text-danger">₹{{ order_metrics.failed_orders_amount|default:0|floatformat:2 }}</h3>
+                                <span class="fs-11 text-body-secondary fw-semibold">{{ order_metrics.failed_orders_count|default:0 }} Failed Checkout(s)</span>
                             </div>
-                            <div class="card-icon-wrapper emerald-icon"><span class="fas fa-shopping-basket"></span></div>
+                            <div class="card-icon-wrapper crimson-icon"><span class="fas fa-times-circle"></span></div>
                         </div>
                     </a>
                 </div>
                 <div class="col-12 col-sm-6 col-lg-3">
-                    <a href="{% url 'order_list' %}?status=pending" class="premium-dashboard-card card-accent-amber">
+                    <a href="{% url 'order_list' %}?payment=pending" class="premium-dashboard-card card-accent-amber">
                         <div class="card-body d-flex align-items-center justify-content-between p-3">
                             <div>
-                                <span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block mb-1">Pending Orders</span>
-                                <h3 class="mb-0 fw-bolder">{{ pending_orders_count }}</h3>
+                                <span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block mb-1">Pending / Initiated Checkouts</span>
+                                <h3 class="mb-1 fw-bolder text-warning">₹{{ order_metrics.pending_checkout_amount|default:0|floatformat:2 }}</h3>
+                                <span class="fs-11 text-body-secondary fw-semibold">{{ order_metrics.pending_checkout_count|default:0 }} Unpaid Recovery Lead(s)</span>
                             </div>
                             <div class="card-icon-wrapper amber-icon"><span class="fas fa-hourglass-half"></span></div>
                         </div>
                     </a>
                 </div>
                 <div class="col-12 col-sm-6 col-lg-3">
-                    <a href="{% url 'order_list' %}?status=returned" class="premium-dashboard-card card-accent-crimson">
+                    <a href="{% url 'order_list' %}?payment=cancelled" class="premium-dashboard-card card-accent-slate">
                         <div class="card-body d-flex align-items-center justify-content-between p-3">
                             <div>
-                                <span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block mb-1">Returns</span>
-                                <h3 class="mb-0 fw-bolder">{{ returned_orders_count }}</h3>
+                                <span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block mb-1">Cancelled / Rejected</span>
+                                <h3 class="mb-1 fw-bolder">₹{{ order_metrics.cancelled_orders_amount|default:0|floatformat:2 }}</h3>
+                                <span class="fs-11 text-body-secondary fw-semibold">{{ order_metrics.cancelled_orders_count|default:0 }} Cancelled &bull; Returns: {{ returned_orders_count }}</span>
                             </div>
-                            <div class="card-icon-wrapper crimson-icon"><span class="fas fa-undo"></span></div>
+                            <div class="card-icon-wrapper slate-icon"><span class="fas fa-ban"></span></div>
+                        </div>
+                    </a>
+                </div>
+            </div>
+
+            <!-- Pipeline Breakdown Strip -->
+            <div class="row g-2">
+                <div class="col-6 col-md-4 col-xl">
+                    <a href="{% url 'order_list' %}" class="card border border-translucent shadow-none text-decoration-none h-100">
+                        <div class="card-body py-2 px-3">
+                            <span class="fs-11 text-body-tertiary fw-bold text-uppercase d-block">All Attempts (Raw)</span>
+                            <div class="fw-bolder fs-8 text-body-highlight">{{ total_orders }} <span class="fs-10 text-body-secondary fw-semibold">(₹{{ order_metrics.raw_orders_amount|default:0|floatformat:2 }})</span></div>
+                        </div>
+                    </a>
+                </div>
+                <div class="col-6 col-md-4 col-xl">
+                    <a href="{% url 'order_list' %}?payment=paid&status=received" class="card border border-translucent shadow-none text-decoration-none h-100">
+                        <div class="card-body py-2 px-3">
+                            <span class="fs-11 text-warning fw-bold text-uppercase d-block">Order Received</span>
+                            <div class="fw-bolder fs-8 text-body-highlight">{{ pending_orders_count }} <span class="fs-10 text-body-secondary fw-semibold">(₹{{ order_metrics.received_amount|default:0|floatformat:2 }})</span></div>
+                        </div>
+                    </a>
+                </div>
+                <div class="col-6 col-md-4 col-xl">
+                    <a href="{% url 'order_list' %}?payment=paid&status=processing" class="card border border-translucent shadow-none text-decoration-none h-100">
+                        <div class="card-body py-2 px-3">
+                            <span class="fs-11 text-info fw-bold text-uppercase d-block">Processing / Transit</span>
+                            <div class="fw-bolder fs-8 text-body-highlight">{{ order_metrics.processing_count|default:0|add:order_metrics.dispatched_count|default:0 }} <span class="fs-10 text-body-secondary fw-semibold">(₹{{ order_metrics.processing_amount|default:0|floatformat:2 }})</span></div>
+                        </div>
+                    </a>
+                </div>
+                <div class="col-6 col-md-6 col-xl">
+                    <a href="{% url 'order_list' %}?payment=paid&status=delivered" class="card border border-translucent shadow-none text-decoration-none h-100">
+                        <div class="card-body py-2 px-3">
+                            <span class="fs-11 text-success fw-bold text-uppercase d-block">Delivered (Paid)</span>
+                            <div class="fw-bolder fs-8 text-body-highlight">{{ order_metrics.delivered_count|default:0 }} <span class="fs-10 text-body-secondary fw-semibold">(₹{{ order_metrics.delivered_amount|default:0|floatformat:2 }})</span></div>
+                        </div>
+                    </a>
+                </div>
+                <div class="col-12 col-md-6 col-xl">
+                    <a href="{% url 'order_list' %}?status=returned" class="card border border-translucent shadow-none text-decoration-none h-100">
+                        <div class="card-body py-2 px-3">
+                            <span class="fs-11 text-danger fw-bold text-uppercase d-block">Open RMA / Returns</span>
+                            <div class="fw-bolder fs-8 text-body-highlight">{{ returned_orders_count }} <span class="fs-10 text-body-secondary fw-semibold">(₹{{ order_metrics.open_rma_amount|default:0|floatformat:2 }})</span></div>
                         </div>
                     </a>
                 </div>
@@ -231,19 +279,21 @@
                     <a href="{% url 'app_wallet_list' %}" class="premium-dashboard-card card-accent-purple">
                         <div class="card-body d-flex align-items-center justify-content-between p-3">
                             <div>
-                                <span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block mb-1">Credit / Debit Note</span>
-                                <h3 class="mb-0 fw-bolder">{{ credit_debit_count }}</h3>
+                                <span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block mb-1">Seller Settlements</span>
+                                <h3 class="mb-1 fw-bolder">{{ credit_debit_count }}</h3>
+                                <span class="fs-11 text-body-secondary fw-semibold">Net: ₹{{ order_metrics.settlements_pending_payable|default:0|floatformat:2 }} &bull; Comm: ₹{{ order_metrics.settlements_commission_amount|default:0|floatformat:2 }}</span>
                             </div>
                             <div class="card-icon-wrapper purple-icon"><span class="fas fa-balance-scale"></span></div>
                         </div>
                     </a>
                 </div>
                 <div class="col-12 col-sm-6 col-lg-3">
-                    <a href="{% url 'app_wallet_list' %}" class="premium-dashboard-card card-accent-teal">
+                    <a href="{% url 'order_list' %}" class="premium-dashboard-card card-accent-teal">
                         <div class="card-body d-flex align-items-center justify-content-between p-3">
                             <div>
-                                <span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block mb-1">Pay U Details</span>
-                                <h3 class="mb-0 fw-bolder">{{ payu_details_count }}</h3>
+                                <span class="text-body-tertiary fs-10 fw-bold text-uppercase d-block mb-1">PayU Gateway Txns</span>
+                                <h3 class="mb-1 fw-bolder">{{ payu_details_count }}</h3>
+                                <span class="fs-11 text-body-secondary fw-semibold">OK: {{ order_metrics.successful_txns_count|default:0 }} | Fail: {{ order_metrics.failed_txns_count|default:0 }} | Canc: {{ order_metrics.cancelled_txns_count|default:0 }}</span>
                             </div>
                             <div class="card-icon-wrapper teal-icon"><span class="fas fa-credit-card"></span></div>
                         </div>
@@ -1206,27 +1256,42 @@
                             <thead class="bg-body-secondary text-body-secondary">
                                 <tr>
                                     <th class="ps-4 py-2">Order No</th>
-                                    <th class="py-2">Grand Total</th>
+                                    <th class="py-2">Buyer / Seller</th>
+                                    <th class="py-2 text-end">Grand Total</th>
+                                    <th class="py-2 text-center">Payment</th>
+                                    <th class="py-2 text-center">Order Status</th>
                                     <th class="py-2">Date / Time</th>
-                                    <th class="py-2">Customer Association</th>
-                                    <th class="text-end pe-4 py-2">Routing</th>
+                                    <th class="text-end pe-4 py-2">Action</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {% for order in recent_orders %}
                                 <tr class="align-middle">
-                                    <td class="ps-4 fw-bold text-primary">{{ order.orderno }}</td>
-                                    <td class="fw-bold">₹{{ order.grandtotal }}</td>
-                                    <td>{{ order.created_at|date:"d M Y, H:i" }}</td>
-                                    <td>
-                                        <span class="badge badge-phoenix badge-phoenix-info text-capitalize fs-11">App Purchase</span>
+                                    <td class="ps-4 fw-bold text-primary">
+                                        <a href="{% url 'order_detail' order.id %}" class="text-decoration-none">#{{ order.orderno }}</a>
                                     </td>
+                                    <td>
+                                        <div class="fw-semibold text-body-highlight fs-10">{{ order.buyer_name|default:"Buyer" }}</div>
+                                        <div class="fs-11 text-body-tertiary">{{ order.seller_company_name|default:"Direct Seller" }}</div>
+                                    </td>
+                                    <td class="text-end fw-bold">₹{{ order.grandtotal|floatformat:2 }}</td>
+                                    <td class="text-center">
+                                        <span class="badge badge-phoenix fs-11 badge-phoenix-{% if order.payment_bucket == 'paid' %}success{% elif order.payment_bucket == 'failed' %}danger{% elif order.payment_bucket == 'cancelled' %}secondary{% else %}warning{% endif %}">
+                                            {{ order.payment_label }}
+                                        </span>
+                                    </td>
+                                    <td class="text-center">
+                                        <span class="badge badge-phoenix fs-11 badge-phoenix-{% if order.pipeline_bucket == 'delivered' %}success{% elif order.pipeline_bucket == 'cancelled' or order.payment_bucket == 'failed' %}danger{% elif order.pipeline_bucket == 'received' or order.payment_bucket == 'pending' %}warning{% else %}info{% endif %}">
+                                            {{ order.current_status }}
+                                        </span>
+                                    </td>
+                                    <td class="fs-10">{{ order.created_at|date:"d M Y, H:i" }}</td>
                                     <td class="text-end pe-4">
-                                        <a href="{% url 'order_detail' order.id %}" class="btn btn-phoenix-secondary btn-xs">Invoice</a>
+                                        <a href="{% url 'order_detail' order.id %}" class="btn btn-phoenix-secondary btn-xs">Details</a>
                                     </td>
                                 </tr>
                                 {% empty %}
-                                <tr><td colspan="5" class="text-center py-4 text-muted">No recent orders synced.</td></tr>
+                                <tr><td colspan="7" class="text-center py-4 text-muted">No recent orders synced.</td></tr>
                                 {% endfor %}
                             </tbody>
                         </table>

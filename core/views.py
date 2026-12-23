@@ -119,60 +119,45 @@ def _safe_hostinger_query(fn, default=0):
 @user_passes_test(is_admin)
 def admin_dashboard(request):
     from hostinger_data.models import Customers as HostingerCustomer
-    
+    from core.services.marketplace_metrics import (
+        get_marketplace_order_metrics,
+        get_paid_orders_customer_revenue,
+    )
+
     # Local CRM Counts
     total_customers = Customer.objects.count()
     total_invoices = Invoice.objects.count()
     total_employees = User.objects.exclude(Q(role='admin') | Q(is_superuser=True)).count()
-    
-    # Remote E-commerce Counts & Sales (synced dynamically from hostinger_db)
+
+    # Remote E-commerce Counts & Spec-Aligned Figures (synced dynamically from hostinger_db)
     total_hostinger_users = _safe_hostinger_query(lambda: HostingerUser.objects.count(), 0)
     total_hostinger_customers = _safe_hostinger_query(lambda: HostingerCustomer.objects.count(), 0)
-    total_orders = _safe_hostinger_query(lambda: Orders.objects.count(), 0)
     total_products = _safe_hostinger_query(lambda: Products.objects.count(), 0)
     total_tickets = _safe_hostinger_query(lambda: Tickets.objects.count(), 0)
     total_companies = _safe_hostinger_query(lambda: Companies.objects.count(), 0)
     total_brands = _safe_hostinger_query(lambda: Brands.objects.count(), 0)
-    
-    # Calculate Total E-commerce Business Sales Volume
-    total_sales = _safe_hostinger_query(lambda: Orders.objects.aggregate(total=Sum('grandtotal'))['total'] or 0, 0)
-    recent_orders = _safe_hostinger_query(lambda: list(Orders.objects.all().order_by('-created_at')[:10]), [])
-    
-    # 1. Orders status counts
-    from django.db.models import Subquery, OuterRef
-    try:
-        latest_status_subquery = OrderStatus.objects.filter(
-            order_id=OuterRef('id')
-        ).order_by('-created_at', '-id').values('status')[:1]
 
-        orders_annotated = Orders.objects.all().annotate(
-            latest_status=Subquery(latest_status_subquery)
-        )
+    order_metrics = _safe_hostinger_query(get_marketplace_order_metrics, {}) or {}
+    total_orders = order_metrics.get('raw_orders_count', 0)
+    total_sales = order_metrics.get('paid_revenue', 0.0)
+    recent_orders = order_metrics.get('recent_orders', [])
 
-        # Active orders (not delivered, cancelled, returned)
-        active_orders_count = orders_annotated.exclude(
-            latest_status__in=['Delivered', 'Cancelled', 'Returned']
-        ).count()
+    active_orders_count = order_metrics.get('active_paid_pipeline_count', 0)
+    pending_orders_count = order_metrics.get('received_count', 0)
+    returned_orders_count = (
+        order_metrics.get('open_rma_count', 0)
+        or order_metrics.get('returned_orders_count', 0)
+    )
 
-        # Pending orders (status contains pending)
-        pending_orders_count = orders_annotated.filter(
-            latest_status__icontains='pending'
-        ).count()
-
-        # Returned orders (status contains return)
-        returned_orders_count = orders_annotated.filter(
-            latest_status__icontains='return'
-        ).count()
-    except Exception:
-        active_orders_count = 0
-        pending_orders_count = 0
-        returned_orders_count = 0
-
-    # Credit/Debit transactions count (Credits table - optional in newer DB schemas)
-    credit_debit_count = _safe_hostinger_query(lambda: Credits.objects.count(), 0)
-
-    # PayU Details count (Wallet table count)
-    payu_details_count = _safe_hostinger_query(lambda: Wallet.objects.count(), 0)
+    # Settlements / Credit-Debit Notes & Gateway Transactions
+    credit_debit_count = (
+        order_metrics.get('settlements_count', 0)
+        or _safe_hostinger_query(lambda: Credits.objects.count(), 0)
+    )
+    payu_details_count = (
+        order_metrics.get('payu_txns_count', 0)
+        or _safe_hostinger_query(lambda: Wallet.objects.count(), 0)
+    )
 
     # Advertisement count (Advertisements table)
     total_advertisements = _safe_hostinger_query(lambda: Advertisements.objects.count(), 0)
@@ -256,7 +241,7 @@ def admin_dashboard(request):
             )
             
         if remote_cust_ids:
-            emp.revenue_generated = Orders.objects.using('hostinger_db').filter(customer_id__in=remote_cust_ids).aggregate(total=Sum('grandtotal'))['total'] or 0
+            emp.revenue_generated = get_paid_orders_customer_revenue(remote_cust_ids)
         else:
             emp.revenue_generated = 0
 
@@ -282,6 +267,7 @@ def admin_dashboard(request):
         'total_companies': total_companies,
         'total_brands': total_brands,
         'total_sales': total_sales,
+        'order_metrics': order_metrics,
         'recent_orders': recent_orders,
         'recent_users': User.objects.order_by('-date_joined')[:5],
         'whatsapp_needs_human': whatsapp_needs_human,
@@ -1859,56 +1845,40 @@ def customer_detail(request, customer_id):
 
 @login_required
 def order_list(request):
-    """Global list of all orders from Hostinger Database with filters and pagination."""
-    from django.db.models import Subquery, OuterRef
-    
-    # Subquery to get the latest status for each order to filter and display efficiently
-    latest_status_subquery = OrderStatus.objects.filter(
-        order_id=OuterRef('id')
-    ).order_by('-created_at', '-id').values('status')[:1]
+    """Global list of all orders from Hostinger Database with payment/pipeline filters and pagination."""
+    from core.services.marketplace_metrics import get_filtered_enriched_orders
 
-    orders_qs = Orders.objects.all().annotate(
-        latest_status=Subquery(latest_status_subquery)
-    ).order_by('-created_at')
-    
-    # 1. Search logic
-    query = request.GET.get('q', '')
-    if query:
-        orders_qs = orders_qs.filter(
-            Q(orderno__icontains=query) | 
-            Q(address__icontains=query)
-        )
+    query = request.GET.get('q', '').strip()
+    address_query = request.GET.get('address_q', '').strip()
+    status_filter = request.GET.get('status', '').strip()
+    payment_filter = request.GET.get('payment', '').strip()
 
-    # 2. Address search logic
-    address_query = request.GET.get('address_q', '')
-    if address_query:
-        orders_qs = orders_qs.filter(address__icontains=address_query)
-        
-    # 3. Status filter
-    status_filter = request.GET.get('status', '')
-    if status_filter:
-        orders_qs = orders_qs.filter(latest_status__icontains=status_filter)
-        
-    # 4. Pagination
-    paginator = Paginator(orders_qs, 15)
+    enriched_orders, order_summary = _safe_hostinger_query(
+        lambda: get_filtered_enriched_orders(
+            payment_filter=payment_filter,
+            status_filter=status_filter,
+            query=query,
+            address_query=address_query,
+        ),
+        ([], {}),
+    )
+
+    paginator = Paginator(enriched_orders, 15)
     page_number = request.GET.get('page')
     page_obj = paginator.get_page(page_number)
-    
-    # Inject latest status for each order in the page
-    for order in page_obj:
-        order.current_status = order.latest_status if order.latest_status else "Pending"
-        
+
     context = {
         'page_obj': page_obj,
+        'order_summary': order_summary,
         'query': query,
         'address_query': address_query,
         'selected_status': status_filter,
+        'selected_payment': payment_filter,
     }
-    
-    # 5. HTMX Integration
+
     if request.headers.get('HX-Request') == 'true' and request.headers.get('HX-Target') == 'order-table-wrapper':
         return render(request, 'core/partials/order_table.html', context)
-    
+
     return render(request, 'core/order_list.html', context)
 
 @login_required
@@ -2028,16 +1998,36 @@ def order_detail(request, order_id):
             item.category_obj = None
 
     from core.services.hostinger_utils import fetch_order_tracks_safe
+    from hostinger_data.models import Customers as HostingerCustomer, Transections, SellerSettlements, SellerFulfilments
     order_tracks = fetch_order_tracks_safe(order_id)
-    order_statuses = _safe_hostinger_query(lambda: list(OrderStatus.objects.filter(order_id=order_id).order_by('-created_at')), [])
-    
-    # Get customer info from Application DB
+    order_statuses = _safe_hostinger_query(
+        lambda: list(OrderStatus.objects.filter(Q(order_id=order_id) | Q(order_no=order.orderno)).order_by('-id')),
+        [],
+    )
+    order_txns = _safe_hostinger_query(
+        lambda: list(Transections.objects.filter(Q(order_id=order_id) | Q(order_no=order.orderno)).order_by('-id')),
+        [],
+    )
+    order_settlement = _safe_hostinger_query(
+        lambda: SellerSettlements.objects.filter(order_id=order_id).first(),
+        None,
+    )
+    order_fulfilment = _safe_hostinger_query(
+        lambda: SellerFulfilments.objects.filter(order_id=order_id).first(),
+        None,
+    )
+
+    # Buyer (customer_id) vs Seller Owner (user_id)
+    buyer_customer = _safe_hostinger_query(
+        lambda: HostingerCustomer.objects.filter(pk=order.customer_id).first(),
+        None,
+    )
     h_user = _safe_hostinger_query(lambda: HostingerUser.objects.filter(pk=order.user_id).first(), None)
     h_company = _safe_hostinger_query(lambda: AppCompanies.objects.filter(user_id=order.user_id).first(), None)
-    
-    # Get latest status for banner
+
     latest_status = order_statuses[0] if order_statuses else None
     latest_track = order_tracks[0] if order_tracks else None
+    latest_txn = order_txns[0] if order_txns else None
     
     # Calculate totals if not present
     total_qty = 0
@@ -2072,6 +2062,11 @@ def order_detail(request, order_id):
         'order_statuses': order_statuses,
         'latest_status': latest_status,
         'latest_track': latest_track,
+        'latest_txn': latest_txn,
+        'order_txns': order_txns,
+        'order_settlement': order_settlement,
+        'order_fulfilment': order_fulfilment,
+        'buyer_customer': buyer_customer,
         'h_user': h_user,
         'h_company': h_company,
         'address_data': address_data,
@@ -4873,10 +4868,12 @@ def tracking_dashboard(request):
     whatsapp_click_to_chat_phone = getattr(settings, 'WHATSAPP_CLICK_TO_CHAT_PHONE', '')
     whatsapp_click_to_chat_msg = getattr(settings, 'WHATSAPP_CLICK_TO_CHAT_MSG', '')
 
-    # Compute operational statistics for events
-    total_shoppers = HostingerCustomer.objects.count()
-    total_purchases = Orders.objects.count()
-    total_revenue = Orders.objects.aggregate(total=Sum('grandtotal'))['total'] or 0
+    # Compute operational statistics for events (Spec 3.1 Paid Filter)
+    from core.services.marketplace_metrics import get_marketplace_order_metrics
+    _trk_metrics = _safe_hostinger_query(get_marketplace_order_metrics, {}) or {}
+    total_shoppers = _safe_hostinger_query(lambda: HostingerCustomer.objects.count(), 0)
+    total_purchases = _trk_metrics.get('paid_orders_count', 0)
+    total_revenue = _trk_metrics.get('paid_revenue', 0.0)
 
     # Calculate funnel stages (estimates scaled with actual DB volume for visual realism)
     total_pageviews = total_shoppers * 18 + total_purchases * 8 + 142

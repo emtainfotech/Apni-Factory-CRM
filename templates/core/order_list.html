@@ -5,7 +5,56 @@
     <div class="row g-3 mb-4 align-items-center justify-content-between">
         <div class="col-auto">
             <h2 class="mb-0">App Order Management</h2>
-            <p class="text-body-tertiary mb-0">Browse and filter remote orders synced from the App Database.</p>
+            <p class="text-body-tertiary mb-0">Live payment-reconciled &amp; status-resolved orders from shared MySQL database.</p>
+        </div>
+    </div>
+
+    <!-- Live Payment & Order Amount Breakdown Strip -->
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-4 col-xl">
+            <a href="{% url 'order_list' %}?payment=paid" class="card border-0 shadow-sm text-decoration-none h-100 {% if selected_payment == 'paid' %}border border-success{% endif %}">
+                <div class="card-body py-3">
+                    <div class="fs-11 fw-bold text-uppercase text-success mb-1">Successful Payment</div>
+                    <h4 class="mb-0 fw-bolder text-success">₹{{ order_summary.paid_revenue|default:0|floatformat:2 }}</h4>
+                    <span class="fs-11 text-body-tertiary">{{ order_summary.paid_orders_count|default:0 }} Paid Order(s) &bull; AOV ₹{{ order_summary.aov|default:0|floatformat:2 }}</span>
+                </div>
+            </a>
+        </div>
+        <div class="col-6 col-md-4 col-xl">
+            <a href="{% url 'order_list' %}?payment=pending" class="card border-0 shadow-sm text-decoration-none h-100 {% if selected_payment == 'pending' %}border border-warning{% endif %}">
+                <div class="card-body py-3">
+                    <div class="fs-11 fw-bold text-uppercase text-warning mb-1">Pending Checkout</div>
+                    <h4 class="mb-0 fw-bolder text-warning">₹{{ order_summary.pending_checkout_amount|default:0|floatformat:2 }}</h4>
+                    <span class="fs-11 text-body-tertiary">{{ order_summary.pending_checkout_count|default:0 }} Initiated / Unpaid</span>
+                </div>
+            </a>
+        </div>
+        <div class="col-6 col-md-4 col-xl">
+            <a href="{% url 'order_list' %}?payment=failed" class="card border-0 shadow-sm text-decoration-none h-100 {% if selected_payment == 'failed' %}border border-danger{% endif %}">
+                <div class="card-body py-3">
+                    <div class="fs-11 fw-bold text-uppercase text-danger mb-1">Failed Payment</div>
+                    <h4 class="mb-0 fw-bolder text-danger">₹{{ order_summary.failed_orders_amount|default:0|floatformat:2 }}</h4>
+                    <span class="fs-11 text-body-tertiary">{{ order_summary.failed_orders_count|default:0 }} Failed Attempt(s)</span>
+                </div>
+            </a>
+        </div>
+        <div class="col-6 col-md-6 col-xl">
+            <a href="{% url 'order_list' %}?payment=cancelled" class="card border-0 shadow-sm text-decoration-none h-100 {% if selected_payment == 'cancelled' %}border border-secondary{% endif %}">
+                <div class="card-body py-3">
+                    <div class="fs-11 fw-bold text-uppercase text-body-secondary mb-1">Cancelled / Rejected</div>
+                    <h4 class="mb-0 fw-bolder text-body-highlight">₹{{ order_summary.cancelled_orders_amount|default:0|floatformat:2 }}</h4>
+                    <span class="fs-11 text-body-tertiary">{{ order_summary.cancelled_orders_count|default:0 }} Cancelled Order(s)</span>
+                </div>
+            </a>
+        </div>
+        <div class="col-12 col-md-6 col-xl">
+            <a href="{% url 'order_list' %}" class="card border-0 shadow-sm text-decoration-none h-100 {% if not selected_payment and not selected_status %}border border-primary{% endif %}">
+                <div class="card-body py-3">
+                    <div class="fs-11 fw-bold text-uppercase text-primary mb-1">All Checkout Attempts</div>
+                    <h4 class="mb-0 fw-bolder text-primary">₹{{ order_summary.raw_orders_amount|default:0|floatformat:2 }}</h4>
+                    <span class="fs-11 text-body-tertiary">{{ order_summary.raw_orders_count|default:0 }} Total Order Row(s)</span>
+                </div>
+            </a>
         </div>
     </div>
 
@@ -13,37 +62,48 @@
     <div class="card shadow-sm border-0 mb-4">
         <div class="card-body">
             <form class="row g-3 align-items-center" hx-get="{% url 'order_list' %}" hx-target="#order-table-wrapper" hx-trigger="change, keyup changed delay:500ms" hx-indicator="#order-spinner">
-                <div class="col-12 col-md-4">
+                <div class="col-12 col-md-3">
                     <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Search Orders</label>
                     <div class="search-box position-relative">
-                        <input class="form-control rounded-pill ps-5" 
-                               type="search" 
-                               name="q" 
+                        <input class="form-control rounded-pill ps-5"
+                               type="search"
+                               name="q"
                                value="{{ query|default:'' }}"
-                               placeholder="Search by order number, user ID..." />
+                               placeholder="Order no, buyer, seller..." />
                         <span class="fas fa-search search-box-icon position-absolute top-50 translate-middle-y ms-3 text-body-tertiary"></span>
                     </div>
                 </div>
-                <div class="col-12 col-md-4">
+                <div class="col-12 col-md-3">
                     <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Filter by Address/City</label>
                     <div class="search-box position-relative">
-                        <input class="form-control rounded-pill ps-5" 
-                               type="search" 
-                               name="address_q" 
+                        <input class="form-control rounded-pill ps-5"
+                               type="search"
+                               name="address_q"
                                value="{{ address_query|default:'' }}"
-                               placeholder="Search by city, state, landmark..." />
+                               placeholder="City, state, landmark..." />
                         <span class="fas fa-map-marker-alt search-box-icon position-absolute top-50 translate-middle-y ms-3 text-body-tertiary"></span>
                     </div>
                 </div>
+                <div class="col-12 col-md-2">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Payment Status</label>
+                    <select class="form-select rounded-pill" name="payment">
+                        <option value="">All Payments</option>
+                        <option value="paid" {% if selected_payment == 'paid' %}selected{% endif %}>Paid / Success</option>
+                        <option value="pending" {% if selected_payment == 'pending' %}selected{% endif %}>Pending Checkout</option>
+                        <option value="failed" {% if selected_payment == 'failed' %}selected{% endif %}>Failed Payment</option>
+                        <option value="cancelled" {% if selected_payment == 'cancelled' %}selected{% endif %}>Cancelled</option>
+                        <option value="unpaid" {% if selected_payment == 'unpaid' %}selected{% endif %}>All Unpaid</option>
+                    </select>
+                </div>
                 <div class="col-12 col-md-3">
-                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Order Status</label>
+                    <label class="form-label fs-10 fw-bold text-uppercase text-body-tertiary">Order Pipeline Status</label>
                     <select class="form-select rounded-pill" name="status">
                         <option value="">All Statuses</option>
-                        <option value="pending" {% if selected_status == 'pending' %}selected{% endif %}>Pending</option>
-                        <option value="processing" {% if selected_status == 'processing' %}selected{% endif %}>Processing</option>
-                        <option value="shipped" {% if selected_status == 'shipped' %}selected{% endif %}>Shipped</option>
+                        <option value="received" {% if selected_status == 'received' or selected_status == 'pending' %}selected{% endif %}>Order Received (Pending)</option>
+                        <option value="processing" {% if selected_status == 'processing' %}selected{% endif %}>Order Processing</option>
+                        <option value="dispatched" {% if selected_status == 'dispatched' or selected_status == 'shipped' %}selected{% endif %}>Out For Delivery</option>
                         <option value="delivered" {% if selected_status == 'delivered' %}selected{% endif %}>Delivered / Completed</option>
-                        <option value="cancelled" {% if selected_status == 'cancelled' %}selected{% endif %}>Cancelled</option>
+                        <option value="cancelled" {% if selected_status == 'cancelled' %}selected{% endif %}>Cancelled / Rejected</option>
                         <option value="returned" {% if selected_status == 'returned' %}selected{% endif %}>Returned</option>
                     </select>
                 </div>

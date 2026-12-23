@@ -130,48 +130,45 @@ def build_dashboard_report(start_date, end_date, label="Today"):
             'assigned':  assigned,
         })
 
-    # ---- Remote E-commerce Stats ----
+    # ---- Remote E-commerce Stats (Spec-Aligned Paid vs Failed/Pending/Cancelled) ----
     remote_stats = {}
     if _remote_ok:
         try:
-            total_orders   = Orders.objects.count()
-            period_orders  = Orders.objects.filter(created_at__date__gte=start_date, created_at__date__lte=end_date).count()
-            total_sales    = Orders.objects.aggregate(t=Sum('grandtotal'))['t'] or 0
-            period_sales   = Orders.objects.filter(created_at__date__gte=start_date, created_at__date__lte=end_date).aggregate(t=Sum('grandtotal'))['t'] or 0
-            total_sellers  = HostingerUser.objects.count()
-            total_buyers   = HostingerCustomer.objects.count()
+            from core.services.marketplace_metrics import get_marketplace_order_metrics
+            all_metrics = get_marketplace_order_metrics()
+            period_metrics = get_marketplace_order_metrics(start_date=start_date, end_date=end_date)
+
+            total_sellers = HostingerUser.objects.count()
+            total_buyers = HostingerCustomer.objects.count()
             total_products = Products.objects.count()
             try:
-                total_tickets  = Tickets.objects.count()
+                total_tickets = Tickets.objects.count()
             except Exception:
-                total_tickets  = 0
-            total_companies= Companies.objects.count()
-
-            # Order status breakdown
-            latest_status_subquery = OrderStatus.objects.filter(
-                order_id=OuterRef('id')
-            ).order_by('-created_at', '-id').values('status')[:1]
-
-            annotated = Orders.objects.annotate(latest_status=Subquery(latest_status_subquery))
-            active_orders   = annotated.exclude(latest_status__in=['Delivered', 'Cancelled', 'Returned']).count()
-            pending_orders  = annotated.filter(latest_status__icontains='pending').count()
-            delivered_orders= annotated.filter(latest_status__icontains='delivered').count()
-            cancelled_orders= annotated.filter(latest_status__icontains='cancelled').count()
+                total_tickets = 0
+            total_companies = Companies.objects.count()
 
             remote_stats = {
-                'total_orders':    total_orders,
-                'period_orders':   period_orders,
-                'total_sales':     total_sales,
-                'period_sales':    period_sales,
-                'total_sellers':   total_sellers,
-                'total_buyers':    total_buyers,
-                'total_products':  total_products,
-                'total_tickets':   total_tickets,
+                'total_orders': all_metrics.get('paid_orders_count', 0),
+                'raw_orders': all_metrics.get('raw_orders_count', 0),
+                'period_orders': period_metrics.get('paid_orders_count', 0),
+                'total_sales': all_metrics.get('paid_revenue', 0.0),
+                'period_sales': period_metrics.get('paid_revenue', 0.0),
+                'failed_orders': all_metrics.get('failed_orders_count', 0),
+                'failed_amount': all_metrics.get('failed_orders_amount', 0.0),
+                'pending_checkout_orders': all_metrics.get('pending_checkout_count', 0),
+                'pending_checkout_amount': all_metrics.get('pending_checkout_amount', 0.0),
+                'cancelled_amount': all_metrics.get('cancelled_orders_amount', 0.0),
+                'total_sellers': total_sellers,
+                'total_buyers': total_buyers,
+                'total_products': total_products,
+                'total_tickets': total_tickets,
                 'total_companies': total_companies,
-                'active_orders':   active_orders,
-                'pending_orders':  pending_orders,
-                'delivered_orders':delivered_orders,
-                'cancelled_orders':cancelled_orders,
+                'active_orders': all_metrics.get('active_paid_pipeline_count', 0),
+                'pending_orders': all_metrics.get('received_count', 0),
+                'delivered_orders': all_metrics.get('delivered_count', 0),
+                'cancelled_orders': all_metrics.get('cancelled_orders_count', 0),
+                'settlements_pending_payable': all_metrics.get('settlements_pending_payable', 0.0),
+                'open_rma_count': all_metrics.get('open_rma_count', 0),
             }
         except Exception as e:
             remote_stats = {'error': str(e)}

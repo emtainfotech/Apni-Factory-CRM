@@ -51,6 +51,15 @@
                             <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Latest Update</div>
                             <p class="mb-0 text-body-highlight fw-semibold">{{ latest_status.msg|default:"Order is being processed" }}</p>
                         </div>
+                        <div class="col-auto border-start border-translucent ps-4">
+                            <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Payment Status</div>
+                            <span class="badge badge-phoenix badge-phoenix-{% if order.payment_status|lower == 'paid' or order.payment_status|lower == 'success' or order.payment_status|lower == 'completed' %}success{% elif order.payment_status|lower == 'failed' %}danger{% else %}warning{% endif %} fs-10">
+                                {{ order.payment_status|default:latest_txn.status|default:"Pending" }}
+                            </span>
+                            {% if order.paid_at %}
+                            <div class="fs-11 text-body-tertiary mt-1">{{ order.paid_at|date:"d M Y, H:i" }}</div>
+                            {% endif %}
+                        </div>
                         {% if latest_track %}
                         <div class="col-auto border-start border-translucent ps-4">
                             <div class="fs-10 fw-bold text-uppercase text-body-tertiary">Tracking</div>
@@ -229,25 +238,80 @@
                     </div>
                 </div>
             </div>
+
+            {% if order_settlement or order_txns %}
+            <!-- Payment Transactions & Seller Settlement Card -->
+            <div class="card shadow-sm border-0 mt-4">
+                <div class="card-header bg-body-tertiary py-3">
+                    <h5 class="mb-0"><i class="fas fa-credit-card me-2 text-info"></i>Payment Gateway &amp; Settlement Breakdown</h5>
+                </div>
+                <div class="card-body">
+                    <div class="row g-4">
+                        {% if order_txns %}
+                        <div class="col-12 col-md-6">
+                            <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3">Gateway Transactions (PayU)</h6>
+                            {% for txn in order_txns %}
+                            <div class="p-3 bg-body-tertiary rounded-3 border border-translucent mb-2">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="fw-bold fs-10">{{ txn.txnid|default:"No TXN ID" }}</span>
+                                    <span class="badge badge-phoenix fs-11 badge-phoenix-{% if txn.status|lower == 'success' %}success{% elif txn.status|lower == 'failed' %}danger{% elif txn.status|lower == 'cancelled' %}secondary{% else %}warning{% endif %}">{{ txn.status }}</span>
+                                </div>
+                                <div class="fs-11 text-body-secondary">Method: {{ txn.txnmethod|default:"-" }} &bull; Amount: ₹{{ txn.amount|default:order.grandtotal|floatformat:2 }}</div>
+                                {% if txn.verification_status %}<div class="fs-11 text-body-tertiary">Verification: {{ txn.verification_status }}</div>{% endif %}
+                                {% if txn.failure_reason %}<div class="fs-11 text-danger mt-1">{{ txn.failure_reason }}</div>{% endif %}
+                            </div>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
+                        {% if order_settlement %}
+                        <div class="col-12 col-md-6">
+                            <h6 class="fs-10 fw-bold text-uppercase text-body-tertiary mb-3">21-Day Seller Settlement ({{ order_settlement.settlement_ref }})</h6>
+                            <div class="p-3 bg-body-tertiary rounded-3 border border-translucent">
+                                <div class="d-flex justify-content-between fs-10 mb-1"><span>Gross Order Amount</span><span class="fw-bold">₹{{ order_settlement.gross_order_amount|floatformat:2 }}</span></div>
+                                <div class="d-flex justify-content-between fs-10 mb-1"><span>Platform Commission</span><span class="text-danger">-₹{{ order_settlement.commission_amount|floatformat:2 }}</span></div>
+                                <div class="d-flex justify-content-between fs-10 mb-1"><span>GST on Commission (18%)</span><span class="text-danger">-₹{{ order_settlement.commission_gst_amount|floatformat:2 }}</span></div>
+                                <div class="d-flex justify-content-between fs-10 mb-2"><span>TCS (0.50%)</span><span class="text-danger">-₹{{ order_settlement.tcs_amount|floatformat:2 }}</span></div>
+                                <div class="d-flex justify-content-between pt-2 border-top border-translucent fs-9">
+                                    <span class="fw-bold">Net Seller Payable</span>
+                                    <span class="fw-bolder text-success">₹{{ order_settlement.net_seller_payable|floatformat:2 }}</span>
+                                </div>
+                                <div class="mt-2"><span class="badge badge-phoenix badge-phoenix-info fs-11">Status: {{ order_settlement.settlement_status }}</span></div>
+                            </div>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+            {% endif %}
         </div>
 
         <!-- Sidebar (Right) -->
         <div class="col-12 col-xl-4">
-            <!-- Customer Card -->
+            <!-- Buyer & Seller Card -->
             <div class="card shadow-sm border-0 mb-4">
                 <div class="card-header bg-body-tertiary py-3">
-                    <h5 class="mb-0"><i class="fas fa-user me-2 text-primary"></i>Customer Profile</h5>
+                    <h5 class="mb-0"><i class="fas fa-user me-2 text-primary"></i>Buyer &amp; Seller Profile</h5>
                 </div>
                 <div class="card-body">
-                    <div class="d-flex align-items-center mb-4">
-                        <div class="avatar avatar-3xl me-3">
-                            <div class="avatar-name rounded-circle bg-primary-subtle text-primary fs-6 fw-bold">
-                                <span>{{ h_user.name|slice:":1" }}</span>
+                    {% if buyer_customer %}
+                    <div class="mb-3 pb-3 border-bottom border-translucent">
+                        <div class="fs-10 fw-bold text-uppercase text-info mb-1">Buyer (App Customer #{{ buyer_customer.id }})</div>
+                        <div class="fw-bold text-body-emphasis fs-9">{{ buyer_customer.name }}</div>
+                        {% if buyer_customer.mobile %}<div class="fs-10 text-body-secondary"><i class="fas fa-phone me-1"></i>{{ buyer_customer.mobile }}</div>{% endif %}
+                        {% if buyer_customer.email %}<div class="fs-10 text-body-secondary"><i class="fas fa-envelope me-1"></i>{{ buyer_customer.email }}</div>{% endif %}
+                        {% if buyer_customer.gstorpan %}<div class="fs-11 text-body-tertiary mt-1">GST/PAN: {{ buyer_customer.gstorpan }}</div>{% endif %}
+                    </div>
+                    {% endif %}
+                    <div class="d-flex align-items-center mb-3">
+                        <div class="avatar avatar-2xl me-3">
+                            <div class="avatar-name rounded-circle bg-primary-subtle text-primary fs-7 fw-bold">
+                                <span>{{ h_user.name|default:"S"|slice:":1" }}</span>
                             </div>
                         </div>
                         <div>
-                            <h5 class="mb-1 text-body-emphasis">{{ h_user.name }}</h5>
-                            <span class="badge badge-phoenix badge-phoenix-info fs-11">App ID: #{{ order.user_id }}</span>
+                            <div class="fs-11 fw-bold text-uppercase text-body-tertiary">Seller Owner</div>
+                            <h5 class="mb-1 text-body-emphasis">{{ h_user.name|default:"Seller" }}</h5>
+                            <span class="badge badge-phoenix badge-phoenix-info fs-11">Seller ID: #{{ order.user_id }}</span>
                         </div>
                     </div>
                     <div class="space-y-3">

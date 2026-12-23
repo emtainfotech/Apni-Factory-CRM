@@ -2,11 +2,12 @@
     <table class="table table-hover fs-9 mb-0">
         <thead class="bg-body-tertiary">
             <tr>
-                <th class="ps-4 py-3" style="width: 150px;">Order No</th>
-                <th class="py-3" style="min-width: 180px;">Client Info</th>
-                <th class="py-3" style="min-width: 250px;">Shipping Location</th>
-                <th class="py-3 text-end" style="width: 120px;">Grand Total</th>
-                <th class="py-3 text-center" style="width: 120px;">Status</th>
+                <th class="ps-4 py-3" style="width: 160px;">Order No</th>
+                <th class="py-3" style="min-width: 190px;">Buyer &amp; Seller</th>
+                <th class="py-3" style="min-width: 220px;">Shipping Location</th>
+                <th class="py-3 text-end" style="width: 130px;">Order Amount</th>
+                <th class="py-3 text-center" style="width: 130px;">Payment</th>
+                <th class="py-3 text-center" style="width: 140px;">Order Status</th>
                 <th class="py-3" style="width: 120px;">Order Date</th>
                 <th class="text-end pe-4 py-3" style="width: 100px;">Actions</th>
             </tr>
@@ -27,13 +28,13 @@
         <ul class="pagination pagination-sm mb-0">
             {% if page_obj.has_previous %}
             <li class="page-item">
-                <button class="page-link" hx-get="{% url 'order_list' %}?page={{ page_obj.previous_page_number }}{% if query %}&q={{ query }}{% endif %}{% if address_query %}&address_q={{ address_query }}{% endif %}{% if selected_status %}&status={{ selected_status }}{% endif %}" hx-target="#order-table-wrapper" hx-indicator="#order-spinner">Previous</button>
+                <button class="page-link" hx-get="{% url 'order_list' %}?page={{ page_obj.previous_page_number }}{% if query %}&q={{ query }}{% endif %}{% if address_query %}&address_q={{ address_query }}{% endif %}{% if selected_status %}&status={{ selected_status }}{% endif %}{% if selected_payment %}&payment={{ selected_payment }}{% endif %}" hx-target="#order-table-wrapper" hx-indicator="#order-spinner">Previous</button>
             </li>
             {% endif %}
             <li class="page-item active"><span class="page-link">{{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span></li>
             {% if page_obj.has_next %}
             <li class="page-item">
-                <button class="page-link" hx-get="{% url 'order_list' %}?page={{ page_obj.next_page_number }}{% if query %}&q={{ query }}{% endif %}{% if address_query %}&address_q={{ address_query }}{% endif %}{% if selected_status %}&status={{ selected_status }}{% endif %}" hx-target="#order-table-wrapper" hx-indicator="#order-spinner">Next</button>
+                <button class="page-link" hx-get="{% url 'order_list' %}?page={{ page_obj.next_page_number }}{% if query %}&q={{ query }}{% endif %}{% if address_query %}&address_q={{ address_query }}{% endif %}{% if selected_status %}&status={{ selected_status }}{% endif %}{% if selected_payment %}&payment={{ selected_payment }}{% endif %}" hx-target="#order-table-wrapper" hx-indicator="#order-spinner">Next</button>
             </li>
             {% endif %}
         </ul>
