@@ -8,6 +8,7 @@ from django.template.loader import render_to_string
 from django.contrib.sites.shortcuts import get_current_site
 from django.utils.http import urlsafe_base64_encode
 from django.utils.encoding import force_bytes
+from django.core.cache import cache
 from django.core.mail import EmailMessage
 from django.db.models import Q, Sum, Count, Max, Min, Avg
 from django.core.paginator import Paginator

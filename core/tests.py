@@ -964,15 +964,24 @@ class PayoutWindowAndRefinedPagesTests(TransactionTestCase):
         self.assertEqual(banners_resp.status_code, 200)
         self.assertIn('Goyal Promo', banners_resp.content.decode('utf-8'))
 
+        banner_toggle = self.client.post(reverse('banner_list'), {'action': 'toggle_status', 'banner_id': '6'})
+        self.assertEqual(banner_toggle.status_code, 302)
+
         sliders_resp = self.client.get(reverse('slider_list'))
         self.assertEqual(sliders_resp.status_code, 200)
         self.assertIn('Malak Slider', sliders_resp.content.decode('utf-8'))
+
+        slider_toggle = self.client.post(reverse('slider_list'), {'action': 'toggle_status', 'slider_id': '3'})
+        self.assertEqual(slider_toggle.status_code, 302)
 
         brands_resp = self.client.get(reverse('app_brand_list'))
         self.assertEqual(brands_resp.status_code, 200)
         brands_html = brands_resp.content.decode('utf-8')
         self.assertIn('Malak Silk', brands_html)
         self.assertIn('Unregistered', brands_html)
+
+        brand_toggle = self.client.post(reverse('app_brand_list'), {'action': 'toggle_status', 'brand_id': '7'})
+        self.assertEqual(brand_toggle.status_code, 302)
 
         cat_resp = self.client.get(reverse('app_category_list'))
         self.assertEqual(cat_resp.status_code, 200)
