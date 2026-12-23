@@ -3366,12 +3366,24 @@ def app_customer_list(request):
     crm_customers = Customer.objects.select_related('assigned_to', 'created_by').filter(phone__in=phones_to_check)
     crm_mapping = {c.phone: c for c in crm_customers if c.phone}
 
-    # Compute GST verification status for the current page
+    from core.services.buyer_gst_service import fetch_hostinger_buyer_gst_map, is_valid_gstin
+    buyer_gst_map = _safe_hostinger_query(
+        lambda: fetch_hostinger_buyer_gst_map([c.id for c in page_obj]),
+        {},
+    ) or {}
+
+    # Compute GST verification status for the current page (hostinger_db.customers + CRM VerifiedGST)
     for cust in page_obj:
-        if cust.gstorpan:
-            cust.gst_verified = VerifiedGST.objects.filter(gst_number=cust.gstorpan.strip().upper()).exists()
+        h_gst_meta = buyer_gst_map.get(cust.id) or {}
+        cleaned_gst = cust.gstorpan.strip().upper() if cust.gstorpan else ''
+        if cleaned_gst and is_valid_gstin(cleaned_gst):
+            cust.gst_verified = bool(
+                h_gst_meta.get('gst_verified')
+                or VerifiedGST.objects.filter(gst_number=cleaned_gst).exists()
+            )
         else:
             cust.gst_verified = False
+        cust.gst_legal_name = h_gst_meta.get('gst_legal_name', '')
             
         # Map CRM employee data via phone
         crm_cust = None
@@ -3403,24 +3415,51 @@ def app_customer_list(request):
 @user_passes_test(is_admin)
 def app_customer_detail(request, customer_id):
     """
-    Detailed view of an App Buyer (Customer) and all related data.
+    Detailed view of an App Buyer (Customer), verified GST details, and related data.
     """
     from hostinger_data.models import Customers as HostingerCustomer, CustomerAddresses, Orders
-    
+    from core.models import VerifiedGST
+    from core.services.buyer_gst_service import (
+        fetch_hostinger_buyer_gst_row,
+        is_valid_gstin,
+        verify_and_sync_buyer_gst,
+    )
+
     cust = get_object_or_404(HostingerCustomer, pk=customer_id)
-    
+
     if request.method == 'POST':
         action = request.POST.get('action')
+        if action == 'verify_buyer_gst':
+            raw_gst = request.POST.get('gst_number') or cust.gstorpan or ''
+            ok, msg, _ = verify_and_sync_buyer_gst(customer_id, raw_gst)
+            if ok:
+                messages.success(request, msg)
+            else:
+                messages.error(request, msg)
+            return redirect('app_customer_detail', customer_id=customer_id)
+
         if action == 'edit_basic':
+            new_gst = (request.POST.get('gstorpan') or '').strip().upper()
+            old_gst = (cust.gstorpan or '').strip().upper()
             cust.name = request.POST.get('name')
             cust.email = request.POST.get('email')
             cust.mobile = request.POST.get('mobile')
             cust.whatsappno = request.POST.get('whatsappno')
-            cust.gstorpan = request.POST.get('gstorpan')
+            cust.gstorpan = new_gst
             cust.save()
+            # Reset gst_verified flag in shared MySQL if admin manually changed GST without live verify
+            if new_gst != old_gst:
+                try:
+                    from django.db import connections
+                    with connections['hostinger_db'].cursor() as cur:
+                        cur.execute("SHOW COLUMNS FROM customers LIKE 'gst_verified'")
+                        if cur.fetchone():
+                            cur.execute("UPDATE customers SET gst_verified = 0, gst_verified_at = NULL WHERE id = %s", [customer_id])
+                except Exception:
+                    pass
             messages.success(request, "Buyer basic info updated successfully.")
             return redirect('app_customer_detail', customer_id=customer_id)
-            
+
         elif action == 'edit_address':
             address_id = request.POST.get('address_id')
             address = get_object_or_404(CustomerAddresses, id=address_id, customer_id=customer_id)
@@ -3436,23 +3475,34 @@ def app_customer_detail(request, customer_id):
             address.save()
             messages.success(request, "Shipping address updated successfully.")
             return redirect('app_customer_detail', customer_id=customer_id)
-            
+
     addresses = CustomerAddresses.objects.filter(customer_id=customer_id)
     orders = Orders.objects.filter(customer_id=customer_id).order_by('-created_at')
-    
+
+    h_buyer_row = _safe_hostinger_query(lambda: fetch_hostinger_buyer_gst_row(customer_id), None)
+    cleaned_gst = (cust.gstorpan or '').strip().upper()
+    is_gst_verified = False
+    if is_valid_gstin(cleaned_gst):
+        is_gst_verified = bool(
+            (h_buyer_row and (str(getattr(h_buyer_row, 'gst_verified', '') or '').lower() in ('1', 'true') or getattr(h_buyer_row, 'gst_verified_at', None)))
+            or VerifiedGST.objects.filter(gst_number=cleaned_gst).exists()
+        )
+
     # Attempt to find CRM Customer for WhatsApp Chat
     crm_customer = None
     phones_to_check = [p for p in [cust.whatsappno, cust.mobile] if p]
     if phones_to_check:
         crm_customer = Customer.objects.filter(phone__in=phones_to_check).first()
-    
+
     context = {
         'cust': cust,
+        'h_buyer_row': h_buyer_row,
+        'is_gst_verified': is_gst_verified,
         'addresses': addresses,
         'orders': orders,
         'crm_customer': crm_customer,
     }
-    
+
     return render(request, 'core/app_customer_detail.html', context)
 
 

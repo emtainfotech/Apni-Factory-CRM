@@ -415,3 +415,47 @@ class OrderDetailAndLogsTests(TestCase):
             all_csv = self.client.get(reverse('export_all_order_logs_csv'))
             self.assertEqual(all_csv.status_code, 200)
             self.assertIn('Confirmed with transporter', all_csv.content.decode('utf-8'))
+
+
+class BuyerGstSyncTests(TestCase):
+    def test_is_valid_gstin_and_crm_verify_sync(self):
+        from core.models import Customer, VerifiedGST
+        from core.services.buyer_gst_service import is_valid_gstin, verify_and_sync_buyer_gst
+
+        self.assertTrue(is_valid_gstin('08aaaca3622k1zv'))
+        self.assertFalse(is_valid_gstin('ABCDE1234F'))
+        self.assertFalse(is_valid_gstin(''))
+
+        local_c = Customer.objects.create(
+            first_name='Apex',
+            last_name='Buyer',
+            phone='919876543210',
+        )
+
+        def fake_verifier(gst):
+            return (
+                True,
+                {
+                    'gstin': gst,
+                    'legal_name': 'APEX TRADERS PVT LTD',
+                    'business_name': 'APEX PAINTS',
+                    'status': 'Active',
+                    'taxpayer_type': 'Regular',
+                    'registration_date': '2020-01-01',
+                    'address': {'full': 'Jaipur, Rajasthan'},
+                },
+                None,
+            )
+
+        with patch('core.services.buyer_gst_service.connections') as mock_conns:
+            mock_cur = mock_conns.__getitem__.return_value.cursor.return_value.__enter__.return_value
+            mock_cur.fetchall.return_value = [('gstorpan',), ('gst_verified',), ('gst_legal_name',), ('gst_address',)]
+            mock_cur.fetchone.return_value = ('9876543210', '9876543210')
+
+            ok, msg, _ = verify_and_sync_buyer_gst(77, '08aaaca3622k1zv', verifier_fn=fake_verifier)
+            self.assertTrue(ok, msg)
+            self.assertTrue(VerifiedGST.objects.filter(gst_number='08AAACA3622K1ZV').exists())
+            local_c.refresh_from_db()
+            self.assertTrue(local_c.is_gst_verified)
+            self.assertEqual(local_c.gst_number, '08AAACA3622K1ZV')
+            self.assertEqual(local_c.company_name, 'APEX PAINTS')
