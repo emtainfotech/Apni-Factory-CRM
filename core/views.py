@@ -3968,215 +3968,157 @@ def app_user_detail(request, user_id):
     return render(request, 'core/app_user_detail.html', context)
 
 
+def _render_banners_and_sliders_hub(request, default_tab='sliders'):
+    """
+    Unified Banners & Sliders hub matching Laravel Admin Panel SliderResource + AdvertisementResource:
+    manages Home Starting Hero Sliders (1200x500), Below Top Products Banners (1200x360),
+    and legacy Promotional Screen Advertisements from one single page.
+    """
+    from .services.banner_slider_service import (
+        AD_SCREEN_OPTIONS,
+        PLACEMENT_OPTIONS,
+        TARGET_TYPE_OPTIONS,
+        bulk_update_records,
+        fetch_target_entities_catalog,
+        fetch_unified_banners_and_sliders,
+        save_advertisement_record,
+        save_slider_record,
+        toggle_record_status,
+        update_record_sequence,
+    )
+
+    if request.method == 'POST':
+        action = request.POST.get('action', '').strip()
+        next_url = request.POST.get('next') or request.get_full_path()
+
+        if action in ('create_slider', 'edit_slider'):
+            sid = request.POST.get('slider_id') if action == 'edit_slider' else None
+            ok, msg = save_slider_record(request.POST, request.FILES, request=request, slider_id=sid)
+            if ok:
+                cache.clear()
+                messages.success(request, msg)
+            else:
+                messages.error(request, msg)
+            return redirect(next_url)
+
+        elif action == 'toggle_slider_status' or (action == 'toggle_status' and request.POST.get('slider_id')):
+            sid = request.POST.get('slider_id')
+            ok, new_state = toggle_record_status('sliders', sid)
+            if ok:
+                cache.clear()
+                messages.success(request, f"Slider #{sid} {'activated' if new_state else 'deactivated'}.")
+            else:
+                messages.error(request, str(new_state))
+            return redirect(next_url)
+
+        elif action == 'update_slider_sequence':
+            sid = request.POST.get('slider_id')
+            if update_record_sequence('sliders', sid, request.POST.get('sequence')):
+                cache.clear()
+                messages.success(request, f"Slider #{sid} sequence updated.")
+            return redirect(next_url)
+
+        elif action == 'delete_slider':
+            ok, msg = bulk_update_records('sliders', [request.POST.get('slider_id')], 'delete')
+            cache.clear()
+            messages.success(request, msg) if ok else messages.error(request, msg)
+            return redirect(next_url)
+
+        elif action == 'bulk_sliders':
+            ok, msg = bulk_update_records('sliders', request.POST.getlist('slider_ids'), request.POST.get('bulk_op'))
+            cache.clear()
+            messages.success(request, msg) if ok else messages.error(request, msg)
+            return redirect(next_url)
+
+        elif action in ('create_ad', 'edit_ad'):
+            bid = request.POST.get('banner_id') if action == 'edit_ad' else None
+            ok, msg = save_advertisement_record(request.POST, request.FILES, request=request, banner_id=bid)
+            if ok:
+                cache.clear()
+                messages.success(request, msg)
+            else:
+                messages.error(request, msg)
+            return redirect(next_url)
+
+        elif action == 'toggle_status' and request.POST.get('banner_id'):
+            bid = request.POST.get('banner_id')
+            ok, new_state = toggle_record_status('advertisements', bid)
+            if ok:
+                cache.clear()
+                messages.success(request, f"Banner #{bid} {'activated' if new_state else 'deactivated'}.")
+            else:
+                messages.error(request, str(new_state))
+            return redirect(next_url)
+
+        elif action == 'update_ad_sequence':
+            bid = request.POST.get('banner_id')
+            if update_record_sequence('advertisements', bid, request.POST.get('sequence')):
+                cache.clear()
+                messages.success(request, f"Advertisement #{bid} sequence updated.")
+            return redirect(next_url)
+
+        elif action == 'delete_banner':
+            ok, msg = bulk_update_records('advertisements', [request.POST.get('banner_id')], 'delete')
+            cache.clear()
+            messages.success(request, msg) if ok else messages.error(request, msg)
+            return redirect(next_url)
+
+        elif action == 'bulk_ads':
+            ok, msg = bulk_update_records('advertisements', request.POST.getlist('banner_ids'), request.POST.get('bulk_op'))
+            cache.clear()
+            messages.success(request, msg) if ok else messages.error(request, msg)
+            return redirect(next_url)
+
+    query = request.GET.get('q', '').strip()
+    status_filter = request.GET.get('status', '').strip()
+    placement_filter = request.GET.get('placement', '').strip()
+    screen_filter = request.GET.get('screen', '').strip()
+    active_tab = request.GET.get('tab', default_tab).strip().lower()
+    if active_tab not in ('sliders', 'ads'):
+        active_tab = 'sliders'
+
+    sliders, ads, summary = fetch_unified_banners_and_sliders(
+        query=query,
+        status_filter=status_filter,
+        placement_filter=placement_filter,
+        screen_filter=screen_filter,
+    )
+
+    sliders_page = Paginator(sliders, 15).get_page(request.GET.get('slider_page'))
+    ads_page = Paginator(ads, 15).get_page(request.GET.get('ad_page') or request.GET.get('page'))
+    target_catalog = fetch_target_entities_catalog()
+
+    return render(request, 'core/banner_list.html', {
+        'sliders': sliders_page,
+        'banners': ads_page,
+        'summary': summary,
+        'active_tab': active_tab,
+        'placement_options': PLACEMENT_OPTIONS,
+        'target_type_options': TARGET_TYPE_OPTIONS,
+        'ad_screen_options': AD_SCREEN_OPTIONS,
+        'target_catalog_json': json.dumps(target_catalog),
+        'categories_list': target_catalog.get('category', []),
+        'companies_list': target_catalog.get('company', []),
+        'screens': summary['screens'],
+        'query': query,
+        'selected_status': status_filter,
+        'selected_placement': placement_filter,
+        'selected_screen': screen_filter,
+    })
+
+
 @login_required
 @user_passes_test(is_admin)
 def banner_list(request):
-    """View to manage promotional banners with status normalization, search/filters, schedule indicators, and toggles."""
-    from django.db import connections
-    from datetime import date as dt_date
-    from .services.company_service import is_company_active, resolve_company_media_url
-    from .services.product_detail_service import _to_int
-    from .services.settlement_window_service import _fetch_all_safe
-
-    conn = connections['hostinger_db']
-    if request.method == 'POST':
-        action = request.POST.get('action')
-        bid = request.POST.get('banner_id')
-        if action == 'toggle_status' and bid:
-            row = _fetch_all_safe(conn, "SELECT id, status FROM advertisements WHERE id = %s LIMIT 1", [int(bid)])
-            if row:
-                cur_active = is_company_active(row[0].get('status'))
-                new_val = 0 if cur_active else 1
-                with conn.cursor() as c:
-                    c.execute("UPDATE advertisements SET status = %s WHERE id = %s", [new_val, int(bid)])
-                cache.clear()
-                messages.success(request, f"Banner #{bid} {'deactivated' if cur_active else 'activated'}.")
-            return redirect(request.get_full_path())
-        elif action == 'delete_banner' and bid:
-            with conn.cursor() as c:
-                c.execute("DELETE FROM advertisements WHERE id = %s", [int(bid)])
-            cache.clear()
-            messages.success(request, f"Banner #{bid} deleted.")
-            return redirect('banner_list')
-
-    raw_banners = _fetch_all_safe(conn, "SELECT * FROM advertisements ORDER BY sequence ASC, id DESC")
-    cat_map = {c.id: c.name for c in _safe_hostinger_query(lambda: list(Categories.objects.all()), [])}
-    main_cat_map = {m.id: m.name for m in _safe_hostinger_query(lambda: list(MainCategories.objects.all()), [])}
-    comp_map = {c.id: c.name for c in _safe_hostinger_query(lambda: list(AppCompanies.objects.all()), [])}
-    user_map = {u.id: u.name for u in _safe_hostinger_query(lambda: list(HostingerUser.objects.all()), [])}
-
-    query = request.GET.get('q', '').strip().lower()
-    status_filter = request.GET.get('status', '').strip()
-    screen_filter = request.GET.get('screen', '').strip().lower()
-    today_ist = timezone.localdate()
-
-    all_screens = set()
-    active_count = 0
-    inactive_count = 0
-    live_schedule_count = 0
-    filtered = []
-
-    for r in raw_banners:
-        is_active = is_company_active(r.get('status'))
-        screen = str(r.get('screen') or 'home').strip()
-        all_screens.add(screen)
-        content_raw = str(r.get('content') or '').strip()
-        cat_name = None
-        if content_raw.isdigit():
-            cid = int(content_raw)
-            cat_name = cat_map.get(cid) or main_cat_map.get(cid) or comp_map.get(cid)
-        elif content_raw:
-            cat_name = content_raw
-
-        sdate = r.get('startdate')
-        edate = r.get('enddate')
-        if hasattr(sdate, 'date'):
-            sdate = sdate.date()
-        elif isinstance(sdate, str) and len(sdate) >= 10:
-            try:
-                from datetime import datetime as _dt
-                sdate = _dt.strptime(sdate[:10], '%Y-%m-%d').date()
-            except ValueError:
-                sdate = None
-        if hasattr(edate, 'date'):
-            edate = edate.date()
-        elif isinstance(edate, str) and len(edate) >= 10:
-            try:
-                from datetime import datetime as _dt
-                edate = _dt.strptime(edate[:10], '%Y-%m-%d').date()
-            except ValueError:
-                edate = None
-
-        schedule_state = 'Scheduled'
-        if edate and isinstance(edate, dt_date) and edate < today_ist:
-            schedule_state = 'Expired'
-        elif sdate and isinstance(sdate, dt_date) and sdate > today_ist:
-            schedule_state = 'Upcoming'
-        elif is_active:
-            schedule_state = 'Live'
-            live_schedule_count += 1
-
-        if is_active:
-            active_count += 1
-        else:
-            inactive_count += 1
-
-        uid = _to_int(r.get('user_id'), 0)
-        owner_name = user_map.get(uid) or ('Admin' if uid == 1 else f'User #{uid}')
-        item = {
-            'id': _to_int(r.get('id'), 0),
-            'name': r.get('name') or f"Banner #{r.get('id')}",
-            'image_url': resolve_company_media_url(r.get('file')),
-            'screen': screen,
-            'content': content_raw,
-            'category_name': cat_name,
-            'sequence': _to_int(r.get('sequence'), 0),
-            'startdate': sdate,
-            'enddate': edate,
-            'is_active': is_active,
-            'schedule_state': schedule_state,
-            'adminmsg': r.get('adminmsg') or '',
-            'user_id': uid,
-            'owner_name': owner_name,
-        }
-
-        if query:
-            hay = f"{item['name']} {item['screen']} {item['category_name'] or ''} {item['owner_name']} {item['adminmsg']}".lower()
-            if query not in hay:
-                continue
-        if status_filter == '1' and not is_active:
-            continue
-        if status_filter == '0' and is_active:
-            continue
-        if screen_filter and screen.lower() != screen_filter:
-            continue
-        filtered.append(item)
-
-    paginator = Paginator(filtered, 15)
-    banners = paginator.get_page(request.GET.get('page'))
-
-    return render(request, 'core/banner_list.html', {
-        'banners': banners,
-        'total_banners': len(raw_banners),
-        'active_count': active_count,
-        'inactive_count': inactive_count,
-        'live_schedule_count': live_schedule_count,
-        'screens': sorted(s for s in all_screens if s),
-        'query': request.GET.get('q', '').strip(),
-        'selected_status': status_filter,
-        'selected_screen': request.GET.get('screen', '').strip(),
-    })
+    """Unified Admin-style Home Banners & Sliders management hub."""
+    return _render_banners_and_sliders_hub(request, default_tab='sliders')
 
 
 @login_required
 @user_passes_test(is_admin)
 def slider_list(request):
-    """View to show and manage all app sliders with normalized active status, filters, and quick toggles."""
-    from django.db import connections
-    from .services.company_service import is_company_active, resolve_company_media_url
-    from .services.product_detail_service import _to_int
-    from .services.settlement_window_service import _fetch_all_safe
-
-    conn = connections['hostinger_db']
-    if request.method == 'POST':
-        action = request.POST.get('action')
-        sid = request.POST.get('slider_id')
-        if action == 'toggle_status' and sid:
-            row = _fetch_all_safe(conn, "SELECT id, status FROM sliders WHERE id = %s LIMIT 1", [int(sid)])
-            if row:
-                cur_active = is_company_active(row[0].get('status'))
-                new_val = 0 if cur_active else 1
-                with conn.cursor() as c:
-                    c.execute("UPDATE sliders SET status = %s WHERE id = %s", [new_val, int(sid)])
-                cache.clear()
-                messages.success(request, f"Slider #{sid} {'deactivated' if cur_active else 'activated'}.")
-            return redirect(request.get_full_path())
-
-    raw_sliders = _fetch_all_safe(conn, "SELECT * FROM sliders ORDER BY id DESC")
-    cat_map = {c.id: c.name for c in _safe_hostinger_query(lambda: list(Categories.objects.all()), [])}
-    comp_map = {c.id: c.name for c in _safe_hostinger_query(lambda: list(AppCompanies.objects.all()), [])}
-
-    query = request.GET.get('q', '').strip().lower()
-    status_filter = request.GET.get('status', '').strip()
-
-    filtered = []
-    active_count = 0
-    for r in raw_sliders:
-        is_active = is_company_active(r.get('status'))
-        if is_active:
-            active_count += 1
-        cid = _to_int(r.get('company_id'), 0)
-        linked_label = comp_map.get(cid) or cat_map.get(cid) or ''
-        item = {
-            'id': _to_int(r.get('id'), 0),
-            'title': r.get('title') or f"Slider #{r.get('id')}",
-            'image_url': resolve_company_media_url(r.get('image')),
-            'screen': r.get('screen') or 'home',
-            'company_id': cid,
-            'category_name': linked_label,
-            'is_active': is_active,
-            'startdate': r.get('startdate'),
-            'enddate': r.get('enddate'),
-            'created_at': r.get('created_at'),
-        }
-        if query and query not in f"{item['title']} {item['screen']} {linked_label}".lower():
-            continue
-        if status_filter == '1' and not is_active:
-            continue
-        if status_filter == '0' and is_active:
-            continue
-        filtered.append(item)
-
-    paginator = Paginator(filtered, 12)
-    sliders = paginator.get_page(request.GET.get('page'))
-
-    return render(request, 'core/slider_list.html', {
-        'sliders': sliders,
-        'total_sliders': len(raw_sliders),
-        'active_count': active_count,
-        'query': request.GET.get('q', '').strip(),
-        'selected_status': status_filter,
-    })
+    """Alias route rendering the unified Home Banners & Sliders page."""
+    return _render_banners_and_sliders_hub(request, default_tab='sliders')
 
 
 @login_required

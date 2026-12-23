@@ -836,8 +836,13 @@ class PayoutWindowAndRefinedPagesTests(TransactionTestCase):
             CREATE TABLE seller_fulfilments (id INTEGER PRIMARY KEY, order_id INTEGER, dispatched_at TEXT, seller_invoice_no TEXT, lr_number TEXT);
             CREATE TABLE order_tracks (id INTEGER PRIMARY KEY, order_id INTEGER, created_at TEXT, invoiceno TEXT, lrno TEXT);
             CREATE TABLE bank_details (id INTEGER PRIMARY KEY, user_id INTEGER, bankname TEXT, accountholder TEXT, accountno TEXT, ifsc TEXT, isprimary TEXT);
-            CREATE TABLE advertisements (id INTEGER PRIMARY KEY, name TEXT, content TEXT, file TEXT, user_id INTEGER, status TEXT, sequence INTEGER, screen TEXT, startdate TEXT, enddate TEXT, adminmsg TEXT, created_at TEXT, updated_at TEXT);
-            CREATE TABLE sliders (id INTEGER PRIMARY KEY, title TEXT, image TEXT, status TEXT, screen TEXT, startdate TEXT, enddate TEXT, company_id INTEGER, created_at TEXT, updated_at TEXT);
+            CREATE TABLE advertisements (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, content TEXT, file TEXT, user_id INTEGER, status TEXT, sequence INTEGER, screen TEXT, startdate TEXT, enddate TEXT, adminmsg TEXT, created_at TEXT, updated_at TEXT);
+            CREATE TABLE sliders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, image TEXT, status TEXT, screen TEXT,
+                placement TEXT, recommended_size TEXT, target_type TEXT, target_id INTEGER, target_label TEXT,
+                cta_link TEXT, cta_text TEXT, startdate TEXT, enddate TEXT, starts_at TEXT, ends_at TEXT,
+                company_id INTEGER, sequence INTEGER, created_at TEXT, updated_at TEXT
+            );
             CREATE TABLE main_categories (id INTEGER PRIMARY KEY, name TEXT, title TEXT, image TEXT, status TEXT, sequence INTEGER, created_at TEXT);
             CREATE TABLE categories (id INTEGER PRIMARY KEY, maincategory_id INTEGER, name TEXT, title TEXT, image TEXT, status TEXT, sequence INTEGER, created_at TEXT);
             CREATE TABLE brands (id INTEGER PRIMARY KEY, company_id INTEGER, name TEXT, status TEXT, mid INTEGER, category_id INTEGER, image TEXT, trademarkno TEXT, type TEXT, adminresponse TEXT, created_at TEXT);
@@ -991,20 +996,42 @@ class PayoutWindowAndRefinedPagesTests(TransactionTestCase):
         })
         self.assertEqual(add_addr.status_code, 302)
 
-        # 3. Refined Banners, Sliders, Brands, Categories, Tickets, Wallet, FAQs
+        # 3. Unified Banners & Sliders (Admin Panel Parity), Brands, Categories, Tickets, Wallet, FAQs
         banners_resp = self.client.get(reverse('banner_list') + '?status=1')
         self.assertEqual(banners_resp.status_code, 200)
-        self.assertIn('Goyal Promo', banners_resp.content.decode('utf-8'))
+        b_html = banners_resp.content.decode('utf-8')
+        self.assertIn('Goyal Promo', b_html)
+        self.assertIn('Malak Slider', b_html)
+        self.assertIn('Slot 1: Starting Hero Slider', b_html)
+
+        # Create Slot 2 Below Top Products Banner with CTA Link Generator
+        create_slider_resp = self.client.post(reverse('banner_list'), {
+            'action': 'create_slider',
+            'placement': 'below_top_products',
+            'title': 'Factory Deal Banner',
+            'sequence': '2',
+            'image': 'silder/deal.png',
+            'status': 'Active',
+            'target_type': 'company',
+            'target_id': '5',
+            'cta_text': 'Explore Factory',
+        })
+        self.assertEqual(create_slider_resp.status_code, 302)
+
+        after_create = self.client.get(reverse('slider_list')).content.decode('utf-8')
+        self.assertIn('Factory Deal Banner', after_create)
+        self.assertIn('1200 × 360 px', after_create)
+        self.assertIn('apnifactory://company/5', after_create)
+        self.assertIn('Below Top Products', after_create)
+
+        slider_seq = self.client.post(reverse('banner_list'), {'action': 'update_slider_sequence', 'slider_id': '3', 'sequence': '5'})
+        self.assertEqual(slider_seq.status_code, 302)
+
+        slider_toggle = self.client.post(reverse('banner_list'), {'action': 'toggle_slider_status', 'slider_id': '3'})
+        self.assertEqual(slider_toggle.status_code, 302)
 
         banner_toggle = self.client.post(reverse('banner_list'), {'action': 'toggle_status', 'banner_id': '6'})
         self.assertEqual(banner_toggle.status_code, 302)
-
-        sliders_resp = self.client.get(reverse('slider_list'))
-        self.assertEqual(sliders_resp.status_code, 200)
-        self.assertIn('Malak Slider', sliders_resp.content.decode('utf-8'))
-
-        slider_toggle = self.client.post(reverse('slider_list'), {'action': 'toggle_status', 'slider_id': '3'})
-        self.assertEqual(slider_toggle.status_code, 302)
 
         brands_resp = self.client.get(reverse('app_brand_list'))
         self.assertEqual(brands_resp.status_code, 200)

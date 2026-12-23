@@ -397,23 +397,12 @@
                                         </li>
 
                                         <li class="nav-item">
-                                            <a class="nav-link {% if url_name == 'banner_list' %}active{% endif %}"
+                                            <a class="nav-link {% if url_name == 'banner_list' or url_name == 'slider_list' or 'banners' in request.path or 'sliders' in request.path %}active{% endif %}"
                                                 href="{% url 'banner_list' %}">
                                                 <div class="d-flex align-items-center">
                                                     <span class="nav-link-icon"><span
                                                             data-feather="image"></span></span>
-                                                    <span class="nav-link-text">App Banners</span>
-                                                </div>
-                                            </a>
-                                        </li>
-
-                                        <li class="nav-item">
-                                            <a class="nav-link {% if url_name == 'slider_list' %}active{% endif %}"
-                                                href="{% url 'slider_list' %}">
-                                                <div class="d-flex align-items-center">
-                                                    <span class="nav-link-icon"><span
-                                                            data-feather="layers"></span></span>
-                                                    <span class="nav-link-text">App Sliders</span>
+                                                    <span class="nav-link-text">Banners &amp; Sliders</span>
                                                 </div>
                                             </a>
                                         </li>
