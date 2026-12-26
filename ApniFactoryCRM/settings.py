@@ -257,6 +257,8 @@ GST_PARTNER_ID = os.environ.get('GST_PARTNER_ID', 'CORP00002370')
 GST_SECRET_KEY = os.environ.get('GST_SECRET_KEY', '')
 GST_AUTHORISED_KEY = os.environ.get('GST_AUTHORISED_KEY', '')
 GST_LIVE_URL = os.environ.get('GST_LIVE_URL', 'https://api.verifya2z.com/api/v1/verification/gst_verify')
+GSTINCHECK_API_KEY = os.environ.get('GSTINCHECK_API_KEY', '')
+GSTINCHECK_URL = os.environ.get('GSTINCHECK_URL', 'https://sheet.gstincheck.co.in/check')
 
 # Meta WhatsApp API Configuration
 META_API_URL = os.environ.get('META_API_URL', 'https://graph.facebook.com/v17.0/960010463853608/messages')

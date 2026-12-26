@@ -1144,3 +1144,48 @@ class MobileGstCheckHardeningTest(TestCase):
         self.assertEqual(data['address']['state'], 'Madhya Pradesh')
         self.assertEqual(data['address']['pincode'], '452001')
         self.assertEqual(data['nature_of_business'], 'Wholesale Business, Retail Business')
+
+    def test_falls_back_to_gstincheck_when_sprintverify_returns_403(self):
+        from unittest.mock import MagicMock, patch
+        from django.test import override_settings
+        from core.mobile_api_utils import verify_gst_for_mobile, is_valid_gstin_checksum
+
+        self.assertTrue(is_valid_gstin_checksum('23BPYPV2986L1ZO'))
+        self.assertTrue(is_valid_gstin_checksum('23AAFCM6993E1ZB'))
+
+        sv_403 = MagicMock(status_code=403, text='<html>403 Forbidden</html>')
+        sv_403.json.side_effect = ValueError('Expecting value: line 1 column 1 (char 0)')
+
+        gc_ok = MagicMock(status_code=200, text='{}')
+        gc_ok.json.return_value = {
+            'flag': True,
+            'data': {
+                'gstin': '23BPYPV2986L1ZO',
+                'lgnm': 'BHARAT PIPES PRIVATE LIMITED',
+                'tradeNam': 'BHARAT PIPES',
+                'sts': 'Active',
+                'dty': 'Regular',
+                'rgdt': '12/05/2020',
+                'ctb': 'Private Limited Company',
+                'pradr': {
+                    'adr': 'Plot 9, Sector C, Indore, Madhya Pradesh, 452015',
+                    'addr': {'dst': 'Indore', 'stcd': 'Madhya Pradesh', 'pncd': '452015'},
+                },
+            },
+        }
+
+        with override_settings(
+            GST_SECRET_KEY='test-secret',
+            GST_AUTHORISED_KEY='auth-key-123',
+            GSTINCHECK_API_KEY='gc-key-999',
+        ):
+            with patch('core.mobile_api_utils.requests.post', return_value=sv_403), \
+                 patch('core.mobile_api_utils.requests.get', return_value=gc_ok) as mock_get:
+                ok, data, err = verify_gst_for_mobile('23BPYPV2986L1ZO')
+
+        self.assertTrue(ok)
+        self.assertIsNone(err)
+        self.assertEqual(data['provider'], 'crm_gstincheck')
+        self.assertEqual(data['legal_name'], 'BHARAT PIPES PRIVATE LIMITED')
+        self.assertEqual(data['constitution_of_business'], 'Private Limited Company')
+        self.assertIn('/gc-key-999/23BPYPV2986L1ZO', mock_get.call_args.args[0])

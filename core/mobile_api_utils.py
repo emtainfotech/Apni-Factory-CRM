@@ -6,6 +6,25 @@ import requests
 from django.conf import settings
 
 GST_REGEX = re.compile(r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$')
+GST_CHECKSUM_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+
+
+def is_valid_gstin_checksum(gst_number):
+    """Validate Indian GSTIN 15th check digit using Mod-36 weighted algorithm."""
+    clean = str(gst_number or '').upper().strip()
+    if not GST_REGEX.match(clean):
+        return False
+    factor = 1
+    total = 0
+    for ch in clean[:14]:
+        code = GST_CHECKSUM_CHARS.find(ch)
+        if code < 0:
+            return False
+        prod = code * factor
+        factor = 2 if factor == 1 else 1
+        total += (prod // 36) + (prod % 36)
+    expected = GST_CHECKSUM_CHARS[(36 - (total % 36)) % 36]
+    return clean[14] == expected
 
 
 def _get_gst_config():
@@ -18,6 +37,11 @@ def _get_gst_config():
             getattr(settings, 'GST_LIVE_URL', 'https://api.verifya2z.com/api/v1/verification/gst_verify')
             or 'https://api.verifya2z.com/api/v1/verification/gst_verify'
         ).strip(),
+        'gstincheck_key': (getattr(settings, 'GSTINCHECK_API_KEY', '') or '').strip(),
+        'gstincheck_url': (
+            getattr(settings, 'GSTINCHECK_URL', 'https://sheet.gstincheck.co.in/check')
+            or 'https://sheet.gstincheck.co.in/check'
+        ).strip().rstrip('/'),
     }
 
 
@@ -96,15 +120,46 @@ def _extract_address_fields(result):
     }
 
 
-def _parse_json_response(response):
+def _normalize_verified_payload(clean_gst, result, provider='crm_sprintverify'):
+    addr_dict = _extract_address_fields(result)
+
+    nature_raw = result.get('nature_of_business') or result.get('nature') or result.get('nba') or ''
+    if isinstance(nature_raw, list):
+        nature_raw = ", ".join([str(x).strip() for x in nature_raw if str(x).strip()])
+
+    legal_name = str(result.get('legal_name') or result.get('lgnm') or '').strip()
+    trade_name = str(result.get('trade_name') or result.get('tradeNam') or result.get('business_name') or legal_name).strip()
+
+    return {
+        'gstin': str(result.get('gstin') or clean_gst).strip(),
+        'legal_name': legal_name,
+        'trade_name': trade_name,
+        'business_name': str(result.get('business_name') or trade_name or legal_name).strip(),
+        'status': str(result.get('gstin_status') or result.get('status') or result.get('sts') or 'Active').strip(),
+        'taxpayer_type': str(result.get('taxpayer_type') or result.get('dty') or 'Regular').strip(),
+        'registration_date': str(result.get('date_of_registration') or result.get('registration_date') or result.get('rgdt') or '').strip(),
+        'constitution_of_business': str(result.get('constitution_of_business') or result.get('constitution') or result.get('ctb') or '').strip(),
+        'nature_of_business': str(nature_raw).strip(),
+        'state_jurisdiction': str(result.get('state_jurisdiction') or result.get('stj') or '').strip(),
+        'central_jurisdiction': str(result.get('central_jurisdiction') or result.get('ctj') or '').strip(),
+        'einvoice_status': str(result.get('einvoice_status') or result.get('einvoiceStatus') or '').strip(),
+        'cancellation_date': str(result.get('cancellation_date') or result.get('cxdt') or '').strip(),
+        'last_updated_date': str(result.get('last_updated_date') or result.get('lstupdt') or '').strip(),
+        'address': addr_dict,
+        'provider': provider,
+        'raw_payload': result,
+    }
+
+
+def _parse_json_response(response, gateway_label='GST upstream gateway'):
     """Safely parse upstream HTTP response without exposing raw JSONDecodeError on empty/HTML bodies."""
     status_code = getattr(response, 'status_code', 0)
     raw_text = (getattr(response, 'text', '') or '').strip()
 
     if not raw_text:
         if status_code == 403:
-            return None, "GST upstream gateway rejected the request (HTTP 403: check SprintVerify key/secret or IP allowlist)."
-        return None, f"GST upstream gateway returned an empty response (HTTP {status_code})."
+            return None, f"{gateway_label} rejected the request (HTTP 403: check API key/secret or server IP allowlist)."
+        return None, f"{gateway_label} returned an empty response (HTTP {status_code})."
 
     try:
         return response.json(), None
@@ -112,24 +167,12 @@ def _parse_json_response(response):
         lowered = raw_text.lower()
         if '<html' in lowered or '<!doctype' in lowered:
             if status_code == 403 or '403 forbidden' in lowered:
-                return None, "GST upstream gateway rejected the request (HTTP 403 Forbidden: check SprintVerify credentials or IP allowlist)."
-            return None, f"GST upstream gateway returned an unexpected HTML response (HTTP {status_code})."
-        return None, f"GST upstream gateway returned invalid non-JSON response (HTTP {status_code})."
+                return None, f"{gateway_label} rejected the request (HTTP 403 Forbidden: check API credentials or server IP allowlist)."
+            return None, f"{gateway_label} returned an unexpected HTML response (HTTP {status_code})."
+        return None, f"{gateway_label} returned invalid non-JSON response (HTTP {status_code})."
 
 
-def verify_gst_for_mobile(gst_number):
-    """
-    Standalone GST Verification utility for Portal & Mobile App.
-    Returns: (is_valid: bool, data: dict, error_message: str)
-    """
-    clean_gst = (gst_number or '').upper().strip()
-    if not clean_gst:
-        return False, {}, "GST number is required"
-
-    if not GST_REGEX.match(clean_gst):
-        return False, {}, "Invalid GSTIN format. Must be 15 characters (e.g. 23AAHCH5310E1Z5)."
-
-    cfg = _get_gst_config()
+def _verify_via_sprintverify(clean_gst, cfg):
     if not cfg['secret_key']:
         return False, {}, "GST API secret (GST_SECRET_KEY) is not configured in CRM environment."
 
@@ -159,12 +202,12 @@ def verify_gst_for_mobile(gst_number):
             timeout=15,
         )
 
-        data, parse_err = _parse_json_response(response)
+        data, parse_err = _parse_json_response(response, 'SprintVerify')
         if parse_err:
             return False, {}, parse_err
 
         if not isinstance(data, dict):
-            return False, {}, "Unexpected response format from GST upstream gateway."
+            return False, {}, "Unexpected response format from SprintVerify GST gateway."
 
         is_ok = (
             data.get('status') is True
@@ -172,41 +215,79 @@ def verify_gst_for_mobile(gst_number):
             or data.get('response_code') == 1
         )
         if is_ok and isinstance(data.get('data'), dict):
-            result = data['data']
-            addr_dict = _extract_address_fields(result)
+            return True, _normalize_verified_payload(clean_gst, data['data'], 'crm_sprintverify'), None
 
-            nature_raw = result.get('nature_of_business') or result.get('nature') or result.get('nba') or ''
-            if isinstance(nature_raw, list):
-                nature_raw = ", ".join([str(x).strip() for x in nature_raw if str(x).strip()])
-
-            legal_name = str(result.get('legal_name') or result.get('lgnm') or '').strip()
-            trade_name = str(result.get('trade_name') or result.get('tradeNam') or result.get('business_name') or legal_name).strip()
-
-            formatted_data = {
-                'gstin': str(result.get('gstin') or clean_gst).strip(),
-                'legal_name': legal_name,
-                'trade_name': trade_name,
-                'business_name': str(result.get('business_name') or trade_name or legal_name).strip(),
-                'status': str(result.get('gstin_status') or result.get('status') or result.get('sts') or 'Active').strip(),
-                'taxpayer_type': str(result.get('taxpayer_type') or result.get('dty') or 'Regular').strip(),
-                'registration_date': str(result.get('date_of_registration') or result.get('registration_date') or result.get('rgdt') or '').strip(),
-                'constitution_of_business': str(result.get('constitution_of_business') or result.get('constitution') or result.get('ctb') or '').strip(),
-                'nature_of_business': str(nature_raw).strip(),
-                'state_jurisdiction': str(result.get('state_jurisdiction') or result.get('stj') or '').strip(),
-                'central_jurisdiction': str(result.get('central_jurisdiction') or result.get('ctj') or '').strip(),
-                'einvoice_status': str(result.get('einvoice_status') or result.get('einvoiceStatus') or '').strip(),
-                'cancellation_date': str(result.get('cancellation_date') or result.get('cxdt') or '').strip(),
-                'last_updated_date': str(result.get('last_updated_date') or result.get('lstupdt') or '').strip(),
-                'address': addr_dict,
-                'raw_payload': result,
-            }
-            return True, formatted_data, None
-
-        return False, {}, data.get('message') or "Invalid GST or API Error"
-
+        return False, {}, data.get('message') or "Invalid GST or SprintVerify API Error"
     except requests.exceptions.Timeout:
-        return False, {}, "GST verification request timed out. Please try again."
+        return False, {}, "SprintVerify GST request timed out. Please try again."
     except requests.exceptions.RequestException as e:
-        return False, {}, f"Unable to connect to GST verification gateway: {e}"
+        return False, {}, f"Unable to connect to SprintVerify GST gateway: {e}"
     except Exception as e:
         return False, {}, str(e)
+
+
+def _verify_via_gstincheck(clean_gst, cfg):
+    if not cfg['gstincheck_key']:
+        return False, {}, "GSTINCHECK_API_KEY is not configured."
+
+    try:
+        url = f"{cfg['gstincheck_url']}/{cfg['gstincheck_key']}/{clean_gst}"
+        response = requests.get(
+            url,
+            headers={"Accept": "application/json"},
+            timeout=15,
+        )
+        data, parse_err = _parse_json_response(response, 'GSTINCheck')
+        if parse_err:
+            return False, {}, parse_err
+
+        if not isinstance(data, dict):
+            return False, {}, "Unexpected response format from GSTINCheck gateway."
+
+        if data.get('flag') is True and isinstance(data.get('data'), dict):
+            return True, _normalize_verified_payload(clean_gst, data['data'], 'crm_gstincheck'), None
+
+        return False, {}, data.get('message') or "GSTIN not found or inactive on GSTINCheck."
+    except requests.exceptions.Timeout:
+        return False, {}, "GSTINCheck request timed out."
+    except requests.exceptions.RequestException as e:
+        return False, {}, f"Unable to connect to GSTINCheck gateway: {e}"
+    except Exception as e:
+        return False, {}, str(e)
+
+
+def verify_gst_for_mobile(gst_number):
+    """
+    Standalone GST Verification utility for CRM, Portal & Mobile App.
+    Tries configured live providers (SprintVerify -> GSTINCheck) safely.
+    Returns: (is_valid: bool, data: dict, error_message: str)
+    """
+    clean_gst = (gst_number or '').upper().strip()
+    if not clean_gst:
+        return False, {}, "GST number is required"
+
+    if not GST_REGEX.match(clean_gst):
+        return False, {}, "Invalid GSTIN format. Must be 15 characters (e.g. 23AAHCH5310E1Z5)."
+
+    cfg = _get_gst_config()
+    last_err = None
+
+    if cfg['secret_key']:
+        ok, data, err = _verify_via_sprintverify(clean_gst, cfg)
+        if ok:
+            return True, data, None
+        last_err = err
+
+    if cfg['gstincheck_key']:
+        ok, data, err = _verify_via_gstincheck(clean_gst, cfg)
+        if ok:
+            return True, data, None
+        last_err = last_err or err
+
+    if not cfg['secret_key'] and not cfg['gstincheck_key']:
+        last_err = "GST API secret (GST_SECRET_KEY) or GSTINCHECK_API_KEY is not configured in CRM environment."
+
+    if last_err and not is_valid_gstin_checksum(clean_gst):
+        last_err = f"{last_err} (Note: GSTIN check digit also fails Mod-36 validation — verify the 15th character.)"
+
+    return False, {}, last_err or "GST verification failed."

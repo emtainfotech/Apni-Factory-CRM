@@ -107,9 +107,14 @@ def verify_and_sync_buyer_gst(customer_id, raw_gst, verifier_fn=None):
                 'gst_status': gst_status,
                 'gst_taxpayer_type': taxpayer_type,
                 'gst_registration_date': reg_date,
+                'gst_constitution': (gst_data.get('constitution_of_business') or gst_data.get('constitution') or '').strip() or None,
+                'gst_nature_of_business': (gst_data.get('nature_of_business') or '').strip() or None,
+                'gst_state_jurisdiction': (gst_data.get('state_jurisdiction') or '').strip() or None,
+                'gst_central_jurisdiction': (gst_data.get('central_jurisdiction') or '').strip() or None,
+                'gst_einvoice_status': (gst_data.get('einvoice_status') or '').strip() or None,
                 'gst_address': full_addr or None,
                 'gst_verified_at': now_str,
-                'gst_provider': 'crm_manual_verify',
+                'gst_provider': (gst_data.get('provider') or 'crm_manual_verify').strip(),
                 'updated_at': now_str,
             }
             filtered = {k: v for k, v in candidate_updates.items() if k in existing_cols}
