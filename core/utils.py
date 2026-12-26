@@ -14,13 +14,15 @@ META_ACCESS_TOKEN = getattr(settings, 'META_ACCESS_TOKEN', '')
 
 def generate_live_token():
     """Generates JWT Token for SprintVerify"""
+    partner_id = (getattr(settings, 'GST_PARTNER_ID', 'CORP00002370') or 'CORP00002370').strip()
+    secret_key = (getattr(settings, 'GST_SECRET_KEY', '') or '').strip()
     payload = {
         "timestamp": int(time.time()),
-        "partnerId": GST_PARTNER_ID,
+        "partnerId": partner_id,
         "reqid": str(random.randint(100000, 9999999))
     }
-    token = jwt.encode(payload, GST_SECRET_KEY, algorithm="HS256")
-    return token
+    token = jwt.encode(payload, secret_key, algorithm="HS256")
+    return token.decode('utf-8') if isinstance(token, bytes) else token
 
 DEFAULT_SELLER_ONBOARDING_TEXT = """🌟 *Welcome to Apni Factory!* 🌟
 
@@ -689,76 +691,42 @@ def verify_gst_number_live(gst_number):
     if not gst_number:
         return False, {}
 
-    try:
-        # 1. Prepare Request
-        token = generate_live_token()
-        refid = str(random.randint(100000, 999999))
-        
-        headers = {
-            "Token": token,
-            "User-Agent": GST_PARTNER_ID,
-            "Accept": "application/json",
-            "Content-Type": "application/json"
-        }
-        
-        payload = {
-            "refid": refid,
-            "id_number": gst_number
-        }
+    from .mobile_api_utils import verify_gst_for_mobile
 
-        # 2. Call API
-        response = requests.post(
-            GST_LIVE_URL,
-            json=payload,
-            headers=headers,
-            timeout=10
-        )
-        
-        data = response.json()
-        
-        # --- DEBUG PRINT ---
-        # Keep this for a while to ensure you see the response in terminal
-        print(f"GST API Response: {data}")
-
-        # 3. Check Success (UPDATED LOGIC)
-        # Your log shows: {'status': True, 'data': {...}}
-        if data.get('status') is True and 'data' in data:
-            result = data['data']
-            
-            address_obj = result.get('address', {})
-            
-            if isinstance(address_obj, dict):
-                addr1 = address_obj.get('addr1', '')
-                addr2 = address_obj.get('addr2', '')
-                locality = address_obj.get('locality', '')
-                city = address_obj.get('city', '')
-                state = address_obj.get('state', '')
-                pincode = address_obj.get('pin', '')
-                
-                parts = [p for p in [addr1, addr2, locality] if p]
-                full_address = ", ".join(parts)
-            else:
-                full_address = str(address_obj)
-                city = ''
-                state = ''
-                pincode = full_address.split()[-1] if full_address and full_address[-1].isdigit() else ''
-
-            crm_data = {
-                'legal_name': result.get('legal_name', ''),
-                'trade_name': result.get('business_name', ''),
-                'address': full_address,
-                'city': city or result.get('city', ''),
-                'state': state or result.get('state', ''),
-                'pincode': pincode
-            }
-            return True, crm_data
-
-        print(f"GST Verification Failed Logic. Data: {data}")
+    is_valid, formatted, err = verify_gst_for_mobile(gst_number)
+    if not is_valid:
+        print(f"GST Verification Failed: {err}")
         return False, {}
 
-    except Exception as e:
-        print(f"GST Verification Error: {e}")
-        return False, {}
+    address_obj = formatted.get('address') or {}
+    if isinstance(address_obj, dict):
+        full_address = address_obj.get('full', '')
+        city = address_obj.get('city', '')
+        state = address_obj.get('state', '')
+        pincode = address_obj.get('pincode', '')
+    else:
+        full_address = str(address_obj)
+        city = ''
+        state = ''
+        pincode = ''
+
+    crm_data = {
+        'legal_name': formatted.get('legal_name', ''),
+        'trade_name': formatted.get('trade_name') or formatted.get('business_name', ''),
+        'address': full_address,
+        'city': city,
+        'state': state,
+        'pincode': pincode,
+        'gst_status': formatted.get('status', 'Active'),
+        'taxpayer_type': formatted.get('taxpayer_type', 'Regular'),
+        'registration_date': formatted.get('registration_date', ''),
+        'constitution_of_business': formatted.get('constitution_of_business', ''),
+        'nature_of_business': formatted.get('nature_of_business', ''),
+        'state_jurisdiction': formatted.get('state_jurisdiction', ''),
+        'central_jurisdiction': formatted.get('central_jurisdiction', ''),
+        'einvoice_status': formatted.get('einvoice_status', ''),
+    }
+    return True, crm_data
 
 import mimetypes
 from django.core.files.base import ContentFile

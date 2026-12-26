@@ -1063,3 +1063,84 @@ class PayoutWindowAndRefinedPagesTests(TransactionTestCase):
         faq_resp = self.client.get(reverse('app_faq_list'))
         self.assertEqual(faq_resp.status_code, 200)
         self.assertIn('How fast is payout?', faq_resp.content.decode('utf-8'))
+
+
+class MobileGstCheckHardeningTest(TestCase):
+    def test_missing_secret_returns_clean_error_instead_of_jsondecodeerror(self):
+        from django.test import override_settings
+        from core.mobile_api_utils import verify_gst_for_mobile
+
+        with override_settings(GST_SECRET_KEY=''):
+            ok, data, err = verify_gst_for_mobile('23AAHCH5310E1Z5')
+
+        self.assertFalse(ok)
+        self.assertEqual(data, {})
+        self.assertIn('GST_SECRET_KEY', err)
+        self.assertNotIn('Expecting value', err)
+
+    def test_html_403_and_empty_body_return_actionable_error_and_send_authorisedkey(self):
+        from unittest.mock import MagicMock, patch
+        from django.test import override_settings
+        from core.mobile_api_utils import verify_gst_for_mobile
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 403
+        mock_resp.text = '<html><head><title>403 Forbidden</title></head><body><h1>403 Forbidden</h1></body></html>'
+        mock_resp.json.side_effect = ValueError('Expecting value: line 1 column 1 (char 0)')
+
+        with override_settings(GST_SECRET_KEY='test-secret', GST_AUTHORISED_KEY='auth-key-123'):
+            with patch('core.mobile_api_utils.requests.post', return_value=mock_resp) as mock_post:
+                ok, data, err = verify_gst_for_mobile('23aahch5310e1z5')
+
+        self.assertFalse(ok)
+        self.assertIn('403', err)
+        self.assertNotIn('Expecting value', err)
+        sent_headers = mock_post.call_args.kwargs['headers']
+        self.assertEqual(sent_headers['authorisedkey'], 'auth-key-123')
+        self.assertEqual(sent_headers['User-Agent'], 'CORP00002370')
+        self.assertEqual(mock_post.call_args.kwargs['json']['id_number'], '23AAHCH5310E1Z5')
+
+    def test_normalizes_gstn_pradr_response_cleanly(self):
+        from unittest.mock import MagicMock, patch
+        from django.test import override_settings
+        from core.mobile_api_utils import verify_gst_for_mobile
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.text = '{"status": true}'
+        mock_resp.json.return_value = {
+            'status': True,
+            'data': {
+                'gstin': '23AAHCH5310E1Z5',
+                'lgnm': 'H BOSE TEST PRIVATE LIMITED',
+                'tradeNam': 'H BOSE PAINTS',
+                'sts': 'Active',
+                'dty': 'Regular',
+                'rgdt': '01/04/2021',
+                'ctb': 'Private Limited Company',
+                'nba': ['Wholesale Business', 'Retail Business'],
+                'pradr': {
+                    'adr': '12 MG Road, Indore, Madhya Pradesh, 452001',
+                    'addr': {
+                        'bno': '12',
+                        'st': 'MG Road',
+                        'dst': 'Indore',
+                        'stcd': 'Madhya Pradesh',
+                        'pncd': '452001',
+                    },
+                },
+            },
+        }
+
+        with override_settings(GST_SECRET_KEY='test-secret', GST_AUTHORISED_KEY='auth-key-123'):
+            with patch('core.mobile_api_utils.requests.post', return_value=mock_resp):
+                ok, data, err = verify_gst_for_mobile('23AAHCH5310E1Z5')
+
+        self.assertTrue(ok)
+        self.assertIsNone(err)
+        self.assertEqual(data['legal_name'], 'H BOSE TEST PRIVATE LIMITED')
+        self.assertEqual(data['trade_name'], 'H BOSE PAINTS')
+        self.assertEqual(data['address']['city'], 'Indore')
+        self.assertEqual(data['address']['state'], 'Madhya Pradesh')
+        self.assertEqual(data['address']['pincode'], '452001')
+        self.assertEqual(data['nature_of_business'], 'Wholesale Business, Retail Business')

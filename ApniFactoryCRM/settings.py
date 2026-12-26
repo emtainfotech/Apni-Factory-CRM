@@ -255,6 +255,7 @@ DATABASE_ROUTERS = ['hostinger_data.routers.ExternalDBReadOnlyRouter']
 # GST API Configuration
 GST_PARTNER_ID = os.environ.get('GST_PARTNER_ID', 'CORP00002370')
 GST_SECRET_KEY = os.environ.get('GST_SECRET_KEY', '')
+GST_AUTHORISED_KEY = os.environ.get('GST_AUTHORISED_KEY', '')
 GST_LIVE_URL = os.environ.get('GST_LIVE_URL', 'https://api.verifya2z.com/api/v1/verification/gst_verify')
 
 # Meta WhatsApp API Configuration

@@ -38,7 +38,18 @@ def gst_verify_view(request):
 
         response = requests.post(SPRINTVERIFY_URL, json=payload, headers=headers, timeout=15)
 
-        return JsonResponse(response.json(), safe=False)
+        try:
+            data = response.json()
+        except (ValueError, TypeError):
+            return JsonResponse(
+                {
+                    "status": False,
+                    "error": f"SprintVerify UAT returned non-JSON response (HTTP {response.status_code}).",
+                },
+                status=502,
+            )
+
+        return JsonResponse(data, safe=False)
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
